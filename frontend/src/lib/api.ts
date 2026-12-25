@@ -1,0 +1,186 @@
+import { supabase } from "./supabase";
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:8000";
+
+export type FamilyRole = "owner" | "admin" | "member";
+export type InviteRole = "admin" | "member";
+
+export type Profile = {
+  id: string;
+  email: string;
+  full_name: string;
+  avatar_url?: string | null;
+  created_at?: string | null;
+};
+
+export type Family = {
+  id: string;
+  name: string;
+  created_by: string;
+  role: FamilyRole;
+  member_count: number;
+  created_at?: string | null;
+};
+
+export type FamilyMember = {
+  id: string;
+  family_id: string;
+  user_id: string;
+  role: FamilyRole;
+  joined_at?: string | null;
+  full_name: string;
+  email: string;
+  avatar_url?: string | null;
+};
+
+export type InvitationSummary = {
+  id: string;
+  family_id: string;
+  email?: string | null;
+  role: InviteRole;
+  status: string;
+  expires_at: string;
+  created_at?: string | null;
+};
+
+export type InvitationCreated = InvitationSummary & {
+  invite_token: string;
+  invite_url: string;
+};
+
+export type InvitationPreview = {
+  family_id: string;
+  family_name: string;
+  role: InviteRole;
+  email?: string | null;
+  expires_at: string;
+};
+
+export type JoinFamilyResult = {
+  family_id: string;
+  family_name: string;
+  role: FamilyRole;
+  already_member: boolean;
+};
+
+async function getAccessToken(): Promise<string | null> {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}, requireAuth = true): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Content-Type") && init.body) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  if (requireAuth) {
+    const token = await getAccessToken();
+    if (!token) {
+      throw new Error("You must be signed in to continue.");
+    }
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers,
+  });
+
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`;
+    try {
+      const errBody = (await response.json()) as { detail?: string };
+      if (errBody?.detail) detail = errBody.detail;
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    throw new Error(detail);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export function getMyProfile(): Promise<Profile> {
+  return apiFetch<Profile>("/api/profiles/me");
+}
+
+export function updateMyProfile(payload: { full_name: string; avatar_url?: string | null }): Promise<Profile> {
+  return apiFetch<Profile>("/api/profiles/me", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listFamilies(): Promise<Family[]> {
+  return apiFetch<Family[]>("/api/families");
+}
+
+export function createFamily(name: string): Promise<Family> {
+  return apiFetch<Family>("/api/families", {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function listFamilyMembers(familyId: string): Promise<FamilyMember[]> {
+  return apiFetch<FamilyMember[]>(`/api/families/${encodeURIComponent(familyId)}/members`);
+}
+
+export function updateMemberRole(familyId: string, memberUserId: string, role: InviteRole): Promise<FamilyMember> {
+  return apiFetch<FamilyMember>(
+    `/api/families/${encodeURIComponent(familyId)}/members/${encodeURIComponent(memberUserId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    },
+  );
+}
+
+export function removeFamilyMember(familyId: string, memberUserId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/families/${encodeURIComponent(familyId)}/members/${encodeURIComponent(memberUserId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function listInvitations(familyId: string): Promise<InvitationSummary[]> {
+  return apiFetch<InvitationSummary[]>(`/api/families/${encodeURIComponent(familyId)}/invitations`);
+}
+
+export function createInvitation(
+  familyId: string,
+  payload: { email?: string; role: InviteRole; expires_in_days?: number },
+): Promise<InvitationCreated> {
+  return apiFetch<InvitationCreated>(`/api/families/${encodeURIComponent(familyId)}/invitations`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeInvitation(familyId: string, invitationId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/families/${encodeURIComponent(familyId)}/invitations/${encodeURIComponent(invitationId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function verifyInvitation(token: string): Promise<InvitationPreview> {
+  return apiFetch<InvitationPreview>(
+    `/api/invitations/verify?token=${encodeURIComponent(token)}`,
+    {},
+    false,
+  );
+}
+
+export function acceptInvitation(token: string): Promise<JoinFamilyResult> {
+  return apiFetch<JoinFamilyResult>("/api/invitations/accept", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}

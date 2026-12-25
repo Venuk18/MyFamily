@@ -1,0 +1,10 @@
+# Database migrations
+
+Run these SQL migrations in order in your Supabase project's **SQL Editor**
+(or via the Supabase CLI):
+
+1. `migrations/001_profiles_and_families.sql` — creates `profiles`, `families`,
+   `family_members`, and `family_invitations`, plus indexes and the
+   `auth.users` profile trigger.
+2. `migrations/002_rls_policies.sql` — enables Row Level Security (RLS) on all
+   tables and creates helper functions and access policies.
