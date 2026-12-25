@@ -27,6 +27,8 @@ export function ChatPage() {
   const conversations = useChatStore((state) => state.conversations);
   const messagesByConversation = useChatStore((state) => state.messagesByConversation);
   const activeConversationId = useChatStore((state) => state.activeConversationId);
+  const highlightedMessageId = useChatStore((state) => state.highlightedMessageId);
+  const clearHighlightedMessage = useChatStore((state) => state.clearHighlightedMessage);
   const searchQuery = useChatStore((state) => state.searchQuery);
   const selectConversation = useChatStore((state) => state.selectConversation);
   const setSearchQuery = useChatStore((state) => state.setSearchQuery);
@@ -63,8 +65,17 @@ export function ChatPage() {
     : rawMessages;
 
   useEffect(() => {
+    if (highlightedMessageId) {
+      setMobileShowThread(true);
+      const target = document.getElementById(`chat-msg-${highlightedMessageId}`);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      const timer = window.setTimeout(() => clearHighlightedMessage(), 4000);
+      return () => window.clearTimeout(timer);
+    }
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeConversation?.id, rawMessages.length]);
+  }, [activeConversation?.id, rawMessages.length, highlightedMessageId, clearHighlightedMessage]);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -208,7 +219,7 @@ export function ChatPage() {
                   {activeConversation.subtitle} · {activeConversation.memberIds.length} members
                 </span>
               </div>
-              <Link to="/catch-up" className="button button-outline chat-catchup-btn">
+              <Link to="/demo/catch-up" className="button button-outline chat-catchup-btn">
                 <Sparkles size={14} /> Catch-Up AI
               </Link>
             </header>
@@ -229,7 +240,11 @@ export function ChatPage() {
                   const isMine = msg.senderId === CURRENT_DEMO_USER_ID;
 
                   return (
-                    <div key={msg.id}>
+                    <div
+                      key={msg.id}
+                      id={`chat-msg-${msg.id}`}
+                      className={highlightedMessageId === msg.id ? "chat-msg-highlighted" : undefined}
+                    >
                       {msg.dayLabel && (
                         <div className="chat-day-divider">
                           <span>{msg.dayLabel}</span>

@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routes import families, invitations, profiles
+from app.routes import assistant, catchup, families, invitations, profiles
 
 settings = get_settings()
 
@@ -23,6 +23,8 @@ app.add_middleware(
 app.include_router(profiles.router)
 app.include_router(families.router)
 app.include_router(invitations.router)
+app.include_router(catchup.router)
+app.include_router(assistant.router)
 
 
 @app.get("/health", tags=["health"])

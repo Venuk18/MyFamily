@@ -14,7 +14,9 @@ type AuthContextValue = {
   loading: boolean;
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, fullName: string) => Promise<SignUpResult>;
+  signUp: (email: string, password: string, fullName: string, username: string) => Promise<SignUpResult>;
+  requestPasswordReset: (email: string) => Promise<void>;
+  updatePassword: (newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -61,7 +63,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw new Error(error.message);
   }
 
-  async function signUp(email: string, password: string, fullName: string): Promise<SignUpResult> {
+  async function signUp(
+    email: string,
+    password: string,
+    fullName: string,
+    username: string,
+  ): Promise<SignUpResult> {
     if (!supabase) {
       throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.");
     }
@@ -71,6 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       options: {
         data: {
           full_name: fullName.trim(),
+          username: username.trim().toLowerCase(),
         },
       },
     });
@@ -78,6 +86,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {
       needsEmailConfirmation: !data.session,
     };
+  }
+
+  async function requestPasswordReset(email: string): Promise<void> {
+    if (!supabase) {
+      throw new Error("Supabase is not configured.");
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+    if (error) throw new Error(error.message);
+  }
+
+  async function updatePassword(newPassword: string): Promise<void> {
+    if (!supabase) {
+      throw new Error("Supabase is not configured.");
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) throw new Error(error.message);
   }
 
   async function signOut(): Promise<void> {
@@ -96,6 +122,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isConfigured: isSupabaseConfigured,
         signIn,
         signUp,
+        requestPasswordReset,
+        updatePassword,
         signOut,
       }}
     >

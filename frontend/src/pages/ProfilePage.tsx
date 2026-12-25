@@ -16,17 +16,26 @@ export function ProfilePage() {
     queryFn: getMyProfile,
   });
 
+  const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     if (profileQuery.data) {
+      setUsername(profileQuery.data.username ?? "");
       setFullName(profileQuery.data.full_name);
+      setAvatarUrl(profileQuery.data.avatar_url ?? "");
     }
   }, [profileQuery.data]);
 
   const updateMutation = useMutation({
-    mutationFn: (name: string) => updateMyProfile({ full_name: name }),
+    mutationFn: () =>
+      updateMyProfile({
+        full_name: fullName.trim(),
+        username: username.trim() ? username.trim().toLowerCase() : undefined,
+        avatar_url: avatarUrl.trim() || null,
+      }),
     onSuccess: async () => {
       setFeedback({ type: "success", text: "Profile updated." });
       await queryClient.invalidateQueries({ queryKey: ["my-profile"] });
@@ -44,10 +53,10 @@ export function ProfilePage() {
     event.preventDefault();
     setFeedback(null);
     if (!fullName.trim()) {
-      setFeedback({ type: "error", text: "Full name cannot be empty." });
+      setFeedback({ type: "error", text: "Display name cannot be empty." });
       return;
     }
-    updateMutation.mutate(fullName.trim());
+    updateMutation.mutate();
   }
 
   async function handleLogout() {
@@ -59,7 +68,7 @@ export function ProfilePage() {
     <div className="page-narrow">
       <div className="eyebrow"><span className="eyebrow-line" /> YOUR PROFILE</div>
       <h1 className="page-title">Account settings</h1>
-      <p className="page-subtitle">Manage how your family sees you across My Family.</p>
+      <p className="page-subtitle">Manage your unique username, display name, and profile image.</p>
 
       <div className="panel form-panel">
         {profileQuery.isPending && (
@@ -85,7 +94,18 @@ export function ProfilePage() {
             </label>
 
             <label className="field">
-              <span>Full name</span>
+              <span>Unique username</span>
+              <input
+                type="text"
+                placeholder="e.g. arjun_sharma"
+                value={username}
+                onChange={(e) => setUsername(e.target.value.toLowerCase())}
+                disabled={updateMutation.isPending}
+              />
+            </label>
+
+            <label className="field">
+              <span>Display name</span>
               <input
                 type="text"
                 required
@@ -95,6 +115,23 @@ export function ProfilePage() {
                 disabled={updateMutation.isPending}
               />
             </label>
+
+            <label className="field">
+              <span>Profile image URL (optional)</span>
+              <input
+                type="url"
+                placeholder="https://..."
+                value={avatarUrl}
+                onChange={(e) => setAvatarUrl(e.target.value)}
+                disabled={updateMutation.isPending}
+              />
+            </label>
+
+            {profileQuery.data.created_at && (
+              <p className="muted-copy">
+                Member since {new Date(profileQuery.data.created_at).toLocaleDateString()}
+              </p>
+            )}
 
             <div className="form-actions">
               <button className="button button-dark" type="submit" disabled={updateMutation.isPending}>

@@ -1,5 +1,13 @@
 import os
 from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Load root .env if present (does not override already-set environment variables)
+_ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
+if _ROOT_ENV.exists():
+    load_dotenv(_ROOT_ENV, override=False)
 
 
 class Settings:
@@ -24,6 +32,18 @@ class Settings:
     @property
     def supabase_service_role_key(self) -> str:
         return os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+
+    @property
+    def sarvam_api_key(self) -> str:
+        return os.getenv("SARVAM_API_KEY", "").strip()
+
+    @property
+    def sarvam_chat_model(self) -> str:
+        return os.getenv("SARVAM_CHAT_MODEL", "sarvam-105b-conversations").strip() or "sarvam-105b-conversations"
+
+    @property
+    def sarvam_api_url(self) -> str:
+        return os.getenv("SARVAM_API_URL", "https://api.sarvam.ai/v2/chat/completions").strip()
 
 
 @lru_cache

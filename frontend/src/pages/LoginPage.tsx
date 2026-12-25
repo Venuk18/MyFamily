@@ -89,6 +89,15 @@ export function LoginPage() {
           </button>
         </form>
 
+        <div className="auth-links-row">
+          <Link className="text-link" to="/forgot-password">
+            Forgot password?
+          </Link>
+          <Link className="text-link" to="/demo">
+            Explore Demo Family →
+          </Link>
+        </div>
+
         <div className="auth-footer">
           New to My Family?{" "}
           <Link

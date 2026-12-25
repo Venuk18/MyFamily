@@ -45,7 +45,7 @@ export function DashboardPage() {
 
   function openConversation(conversationId: string) {
     selectConversation(conversationId, true);
-    navigate("/chat");
+    navigate("/demo/chat");
   }
 
   const featuredConversations = conversations.slice(0, 4);
@@ -67,7 +67,7 @@ export function DashboardPage() {
             {DEMO_FAMILY_NAME} · {DEMO_MEMBERS.length} members connected
           </p>
         </div>
-        <Link to="/chat" className="button button-outline">
+        <Link to="/demo/chat" className="button button-outline">
           <MessageCircle size={17} /> Open Family Chat
         </Link>
       </div>
@@ -89,7 +89,7 @@ export function DashboardPage() {
               ? `You were away for 3 days — ${mainFamilyUnread} unread messages in Main Family Group.`
               : "See decisions, plan changes, and questions directed at you in seconds."}
           </p>
-          <NavLink to="/catch-up" className="button button-light">
+          <NavLink to="/demo/catch-up" className="button button-light">
             Catch me up <ArrowRight size={16} />
           </NavLink>
         </div>

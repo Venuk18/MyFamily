@@ -9,6 +9,7 @@ InviteRole = Literal["admin", "member"]
 class ProfileResponse(BaseModel):
     id: str
     email: str
+    username: str | None = None
     full_name: str
     avatar_url: str | None = None
     created_at: str | None = None
@@ -16,16 +17,27 @@ class ProfileResponse(BaseModel):
 
 class ProfileUpdateRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=100)
+    username: str | None = Field(default=None, min_length=3, max_length=30)
     avatar_url: str | None = Field(default=None, max_length=500)
 
 
 class FamilyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+    image_url: str | None = Field(default=None, max_length=500)
+
+
+class FamilyUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=300)
+    image_url: str | None = Field(default=None, max_length=500)
 
 
 class FamilyResponse(BaseModel):
     id: str
     name: str
+    description: str = ""
+    image_url: str | None = None
     created_by: str
     role: FamilyRole
     member_count: int

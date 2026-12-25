@@ -12,10 +12,17 @@ export function CreateFamilyPage() {
   const setActiveFamilyId = useUiStore((state) => state.setActiveFamilyId);
 
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const mutation = useMutation({
-    mutationFn: (familyName: string) => createFamily(familyName),
+    mutationFn: () =>
+      createFamily({
+        name: name.trim(),
+        description: description.trim(),
+        image_url: imageUrl.trim() || null,
+      }),
     onSuccess: async (family) => {
       setActiveFamilyId(family.id);
       await queryClient.invalidateQueries({ queryKey: ["families"] });
@@ -29,12 +36,11 @@ export function CreateFamilyPage() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    const trimmed = name.trim();
-    if (!trimmed) {
+    if (!name.trim()) {
       setError("Please enter a family name.");
       return;
     }
-    mutation.mutate(trimmed);
+    mutation.mutate();
   }
 
   return (
@@ -42,7 +48,7 @@ export function CreateFamilyPage() {
       <div className="eyebrow"><span className="eyebrow-line" /> NEW FAMILY SPACE</div>
       <h1 className="page-title">Create your family</h1>
       <p className="page-subtitle">
-        Give your shared home a name. You&apos;ll start as the family owner and can invite others right away.
+        Give your shared home a name, description, and optional photo. You&apos;ll start as the family owner.
       </p>
 
       <div className="panel form-panel">
@@ -62,6 +68,30 @@ export function CreateFamilyPage() {
               placeholder="e.g. The Sharmas"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              disabled={mutation.isPending}
+            />
+          </label>
+
+          <label className="field">
+            <span>Description (optional)</span>
+            <input
+              type="text"
+              maxLength={300}
+              placeholder="e.g. Our private space for Sunday plans and memories"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              disabled={mutation.isPending}
+            />
+          </label>
+
+          <label className="field">
+            <span>Family image URL (optional)</span>
+            <input
+              type="url"
+              maxLength={500}
+              placeholder="https://..."
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
               disabled={mutation.isPending}
             />
           </label>

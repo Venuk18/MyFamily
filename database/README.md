@@ -8,3 +8,5 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
    `auth.users` profile trigger.
 2. `migrations/002_rls_policies.sql` — enables Row Level Security (RLS) on all
    tables and creates helper functions and access policies.
+3. `migrations/003_usernames_and_family_settings.sql` — adds unique `username`
+   to `profiles` and `description` / `image_url` to `families`.

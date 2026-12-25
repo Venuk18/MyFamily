@@ -11,6 +11,7 @@ from app.schemas import (
     FamilyCreateRequest,
     FamilyMemberResponse,
     FamilyResponse,
+    FamilyUpdateRequest,
     InvitationCreateRequest,
     InvitationCreateResponse,
     InvitationSummaryResponse,
@@ -77,7 +78,7 @@ async def list_my_families(
 
     families_res = (
         supabase.table("families")
-        .select("id, name, created_by, created_at")
+        .select("id, name, description, image_url, created_by, created_at")
         .in_("id", family_ids)
         .order("created_at")
         .execute()
@@ -97,6 +98,8 @@ async def list_my_families(
         FamilyResponse(
             id=fam["id"],
             name=fam["name"],
+            description=fam.get("description") or "",
+            image_url=fam.get("image_url"),
             created_by=fam["created_by"],
             role=role_by_family[fam["id"]],
             member_count=counts.get(fam["id"], 1),
@@ -120,11 +123,15 @@ async def create_family(
             detail="Family name cannot be empty.",
         )
 
-    family_res = (
-        supabase.table("families")
-        .insert({"name": family_name, "created_by": current_user.id})
-        .execute()
-    )
+    insert_data: dict[str, str | None] = {
+        "name": family_name,
+        "description": payload.description.strip(),
+        "created_by": current_user.id,
+    }
+    if payload.image_url and payload.image_url.strip():
+        insert_data["image_url"] = payload.image_url.strip()
+
+    family_res = supabase.table("families").insert(insert_data).execute()
     if not family_res.data:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -143,10 +150,67 @@ async def create_family(
     return FamilyResponse(
         id=family["id"],
         name=family["name"],
+        description=family.get("description") or "",
+        image_url=family.get("image_url"),
         created_by=family["created_by"],
         role="owner",
         member_count=1,
         created_at=family.get("created_at"),
+    )
+
+
+@router.patch("/{family_id}", response_model=FamilyResponse)
+async def update_family_settings(
+    family_id: str,
+    payload: FamilyUpdateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> FamilyResponse:
+    """Update family name, description, or image (owners and admins only)."""
+    actor = _require_family_admin(supabase, family_id, current_user.id)
+
+    updates: dict[str, str | None] = {}
+    if payload.name is not None:
+        trimmed = payload.name.strip()
+        if not trimmed:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Family name cannot be empty.",
+            )
+        updates["name"] = trimmed
+    if payload.description is not None:
+        updates["description"] = payload.description.strip()
+    if payload.image_url is not None:
+        updates["image_url"] = payload.image_url.strip() or None
+
+    if not updates:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No family settings fields provided to update.",
+        )
+
+    res = supabase.table("families").update(updates).eq("id", family_id).execute()
+    if not res.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Family not found.",
+        )
+    fam = res.data[0]
+    members_res = (
+        supabase.table("family_members")
+        .select("id")
+        .eq("family_id", family_id)
+        .execute()
+    )
+    return FamilyResponse(
+        id=fam["id"],
+        name=fam["name"],
+        description=fam.get("description") or "",
+        image_url=fam.get("image_url"),
+        created_by=fam["created_by"],
+        role=actor["role"],
+        member_count=len(members_res.data or []),
+        created_at=fam.get("created_at"),
     )
 
 

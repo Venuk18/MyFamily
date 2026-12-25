@@ -7,8 +7,11 @@ type ChatState = {
   conversations: Conversation[];
   messagesByConversation: Record<string, ChatMessage[]>;
   activeConversationId: string;
+  highlightedMessageId: string | null;
   searchQuery: string;
   selectConversation: (conversationId: string, markRead?: boolean) => void;
+  focusMessage: (conversationId: string, messageId: string) => void;
+  clearHighlightedMessage: () => void;
   setSearchQuery: (query: string) => void;
   sendMessage: (text: string, attachment?: MessageAttachment) => void;
   resetDemo: () => void;
@@ -20,6 +23,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   conversations: initialSnapshot.conversations,
   messagesByConversation: initialSnapshot.messagesByConversation,
   activeConversationId: initialSnapshot.conversations[0]?.id ?? "main-family",
+  highlightedMessageId: null,
   searchQuery: "",
 
   selectConversation: (conversationId, markRead = true) => {
@@ -37,9 +41,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     set({
       activeConversationId: conversationId,
+      highlightedMessageId: null,
       conversations: updatedConversations,
     });
   },
+
+  focusMessage: (conversationId, messageId) => {
+    get().selectConversation(conversationId, true);
+    set({ highlightedMessageId: messageId });
+  },
+
+  clearHighlightedMessage: () => set({ highlightedMessageId: null }),
 
   setSearchQuery: (query) => set({ searchQuery: query }),
 

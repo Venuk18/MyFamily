@@ -53,24 +53,26 @@ def get_current_user(
 
     metadata = getattr(user, "user_metadata", None) or {}
     full_name = str(metadata.get("full_name") or "").strip()
+    username = str(metadata.get("username") or "").strip().lower() or None
     email = str(getattr(user, "email", None) or "").strip()
 
     # Ensure a profile record exists for this authenticated user.
     existing = (
         supabase.table("profiles")
-        .select("id, email, full_name")
+        .select("id, email, full_name, username")
         .eq("id", user.id)
         .limit(1)
         .execute()
     )
     if not existing.data:
-        supabase.table("profiles").insert(
-            {
-                "id": user.id,
-                "email": email,
-                "full_name": full_name,
-            }
-        ).execute()
+        insert_payload: dict[str, str] = {
+            "id": user.id,
+            "email": email,
+            "full_name": full_name,
+        }
+        if username:
+            insert_payload["username"] = username
+        supabase.table("profiles").insert(insert_payload).execute()
     else:
         profile_row = existing.data[0]
         full_name = profile_row.get("full_name") or full_name

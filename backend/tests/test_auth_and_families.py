@@ -240,3 +240,60 @@ def test_family_creation_invitation_join_and_authorization() -> None:
         assert remove_res.status_code == 204
     finally:
         app.dependency_overrides.clear()
+
+
+def test_username_uniqueness_and_family_settings() -> None:
+    fake = FakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        # Check username availability before assignment
+        avail = client.get("/api/profiles/check-username?username=arjun_sharma")
+        assert avail.status_code == 200
+        assert avail.json() == {"username": "arjun_sharma", "available": True}
+
+        # Owner sets username
+        upd = client.patch(
+            "/api/profiles/me",
+            json={"full_name": "Venu Kumar", "username": "arjun_sharma"},
+            headers=_auth_header("token-owner"),
+        )
+        assert upd.status_code == 200
+        assert upd.json()["username"] == "arjun_sharma"
+
+        # Another user cannot claim the same username
+        conflict = client.patch(
+            "/api/profiles/me",
+            json={"full_name": "Ananya", "username": "arjun_sharma"},
+            headers=_auth_header("token-member"),
+        )
+        assert conflict.status_code == 409
+
+        # Owner creates family with description and updates settings
+        fam = client.post(
+            "/api/families",
+            json={"name": "The Kumars", "description": "Our family home"},
+            headers=_auth_header("token-owner"),
+        )
+        assert fam.status_code == 201
+        family_id = fam.json()["id"]
+        assert fam.json()["description"] == "Our family home"
+
+        # Non-member cannot update family settings
+        forbidden = client.patch(
+            f"/api/families/{family_id}",
+            json={"name": "Hacked"},
+            headers=_auth_header("token-outsider"),
+        )
+        assert forbidden.status_code == 403
+
+        # Owner updates family settings
+        updated_fam = client.patch(
+            f"/api/families/{family_id}",
+            json={"name": "Kumar Family", "description": "Updated description"},
+            headers=_auth_header("token-owner"),
+        )
+        assert updated_fam.status_code == 200
+        assert updated_fam.json()["name"] == "Kumar Family"
+        assert updated_fam.json()["description"] == "Updated description"
+    finally:
+        app.dependency_overrides.clear()

@@ -8,6 +8,7 @@ export type InviteRole = "admin" | "member";
 export type Profile = {
   id: string;
   email: string;
+  username?: string | null;
   full_name: string;
   avatar_url?: string | null;
   created_at?: string | null;
@@ -16,6 +17,8 @@ export type Profile = {
 export type Family = {
   id: string;
   name: string;
+  description?: string;
+  image_url?: string | null;
   created_by: string;
   role: FamilyRole;
   member_count: number;
@@ -106,11 +109,23 @@ async function apiFetch<T>(path: string, init: RequestInit = {}, requireAuth = t
   return response.json() as Promise<T>;
 }
 
+export function checkUsernameAvailable(username: string): Promise<{ username: string; available: boolean }> {
+  return apiFetch<{ username: string; available: boolean }>(
+    `/api/profiles/check-username?username=${encodeURIComponent(username)}`,
+    {},
+    false,
+  );
+}
+
 export function getMyProfile(): Promise<Profile> {
   return apiFetch<Profile>("/api/profiles/me");
 }
 
-export function updateMyProfile(payload: { full_name: string; avatar_url?: string | null }): Promise<Profile> {
+export function updateMyProfile(payload: {
+  full_name: string;
+  username?: string;
+  avatar_url?: string | null;
+}): Promise<Profile> {
   return apiFetch<Profile>("/api/profiles/me", {
     method: "PATCH",
     body: JSON.stringify(payload),
@@ -121,10 +136,24 @@ export function listFamilies(): Promise<Family[]> {
   return apiFetch<Family[]>("/api/families");
 }
 
-export function createFamily(name: string): Promise<Family> {
+export function createFamily(payload: {
+  name: string;
+  description?: string;
+  image_url?: string | null;
+}): Promise<Family> {
   return apiFetch<Family>("/api/families", {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateFamilySettings(
+  familyId: string,
+  payload: { name?: string; description?: string; image_url?: string | null },
+): Promise<Family> {
+  return apiFetch<Family>(`/api/families/${encodeURIComponent(familyId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
   });
 }
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -6,7 +6,9 @@ import {
   Copy,
   Crown,
   Loader2,
+  LogOut,
   MailPlus,
+  Save,
   Shield,
   Trash2,
   User,
@@ -22,6 +24,7 @@ import {
   listInvitations,
   removeFamilyMember,
   revokeInvitation,
+  updateFamilySettings,
   updateMemberRole,
 } from "../lib/api";
 import type { FamilyRole, InviteRole } from "../lib/api";
@@ -36,6 +39,9 @@ export function FamilyMembersPage() {
   const [inviteRole, setInviteRole] = useState<InviteRole>("member");
   const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [familyNameEdit, setFamilyNameEdit] = useState("");
+  const [familyDescEdit, setFamilyDescEdit] = useState("");
+  const [familyImageEdit, setFamilyImageEdit] = useState("");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const familiesQuery = useQuery({
@@ -48,6 +54,33 @@ export function FamilyMembersPage() {
   const familyId = currentFamily?.id ?? null;
   const isAdmin = currentFamily?.role === "owner" || currentFamily?.role === "admin";
   const isOwner = currentFamily?.role === "owner";
+
+  useEffect(() => {
+    if (currentFamily) {
+      setFamilyNameEdit(currentFamily.name);
+      setFamilyDescEdit(currentFamily.description ?? "");
+      setFamilyImageEdit(currentFamily.image_url ?? "");
+    }
+  }, [currentFamily]);
+
+  const settingsMutation = useMutation({
+    mutationFn: () =>
+      updateFamilySettings(familyId!, {
+        name: familyNameEdit.trim(),
+        description: familyDescEdit.trim(),
+        image_url: familyImageEdit.trim() || null,
+      }),
+    onSuccess: async () => {
+      setFeedback({ type: "success", text: "Family settings updated." });
+      await queryClient.invalidateQueries({ queryKey: ["families"] });
+    },
+    onError: (err) => {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not update family settings.",
+      });
+    },
+  });
 
   const membersQuery = useQuery({
     queryKey: ["family-members", familyId],
@@ -180,6 +213,16 @@ export function FamilyMembersPage() {
         <div className="form-actions">
           <Link to="/families/new" className="button button-outline">New family</Link>
           <Link to="/join" className="button button-outline">Join another</Link>
+          {!isOwner && user?.id && (
+            <button
+              type="button"
+              className="button button-outline"
+              disabled={removeMutation.isPending}
+              onClick={() => removeMutation.mutate(user.id)}
+            >
+              <LogOut size={14} /> Leave family
+            </button>
+          )}
         </div>
       </div>
 
@@ -342,6 +385,58 @@ export function FamilyMembersPage() {
                 ))
               )}
             </div>
+          </section>
+        )}
+
+        {isAdmin && (
+          <section className="panel members-panel">
+            <div className="panel-heading">
+              <div><h3>Family settings</h3></div>
+            </div>
+            <form
+              className="auth-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setFeedback(null);
+                settingsMutation.mutate();
+              }}
+            >
+              <label className="field">
+                <span>Family name</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={familyNameEdit}
+                  onChange={(e) => setFamilyNameEdit(e.target.value)}
+                  disabled={settingsMutation.isPending}
+                />
+              </label>
+              <label className="field">
+                <span>Description</span>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={familyDescEdit}
+                  onChange={(e) => setFamilyDescEdit(e.target.value)}
+                  disabled={settingsMutation.isPending}
+                />
+              </label>
+              <label className="field">
+                <span>Family image URL</span>
+                <input
+                  type="url"
+                  maxLength={500}
+                  value={familyImageEdit}
+                  onChange={(e) => setFamilyImageEdit(e.target.value)}
+                  disabled={settingsMutation.isPending}
+                />
+              </label>
+              <button className="button button-dark" type="submit" disabled={settingsMutation.isPending}>
+                {settingsMutation.isPending ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
+                {settingsMutation.isPending ? "Saving..." : "Save family settings"}
+              </button>
+            </form>
           </section>
         )}
       </div>

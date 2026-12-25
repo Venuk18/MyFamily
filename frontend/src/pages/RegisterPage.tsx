@@ -3,6 +3,9 @@ import type { FormEvent } from "react";
 import { Heart, Loader2, UserPlus } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { checkUsernameAvailable } from "../lib/api";
+
+const USERNAME_REGEX = /^[a-z0-9_]{3,30}$/;
 
 export function RegisterPage() {
   const { signUp, isConfigured } = useAuth();
@@ -10,6 +13,7 @@ export function RegisterPage() {
   const [searchParams] = useSearchParams();
   const redirectTo = searchParams.get("redirect") || "/";
 
+  const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -22,8 +26,13 @@ export function RegisterPage() {
     setError(null);
     setSuccessMessage(null);
 
+    const normalizedUsername = username.trim().toLowerCase();
+    if (!USERNAME_REGEX.test(normalizedUsername)) {
+      setError("Username must be 3-30 characters (lowercase letters, numbers, or underscores).");
+      return;
+    }
     if (fullName.trim().length < 2) {
-      setError("Please enter your full name.");
+      setError("Please enter your display name.");
       return;
     }
     if (password.length < 6) {
@@ -33,7 +42,14 @@ export function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const result = await signUp(email, password, fullName);
+      const check = await checkUsernameAvailable(normalizedUsername);
+      if (!check.available) {
+        setError("That username is already taken. Please choose another.");
+        setSubmitting(false);
+        return;
+      }
+
+      const result = await signUp(email, password, fullName, normalizedUsername);
       if (result.needsEmailConfirmation) {
         setSuccessMessage(
           "Account created! Please check your email to confirm your address, then sign in.",
@@ -83,12 +99,25 @@ export function RegisterPage() {
 
         <form className="auth-form" onSubmit={handleSubmit}>
           <label className="field">
-            <span>Full name</span>
+            <span>Username</span>
+            <input
+              type="text"
+              required
+              autoComplete="username"
+              placeholder="e.g. arjun_sharma"
+              value={username}
+              onChange={(e) => setUsername(e.target.value.toLowerCase())}
+              disabled={submitting}
+            />
+          </label>
+
+          <label className="field">
+            <span>Display name</span>
             <input
               type="text"
               required
               autoComplete="name"
-              placeholder="e.g. Venu Kumar"
+              placeholder="e.g. Arjun Sharma"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               disabled={submitting}
