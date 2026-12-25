@@ -1,6 +1,7 @@
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from postgrest.exceptions import APIError
 from supabase import Client
 
 from app.auth import AuthenticatedUser, get_current_user
@@ -22,20 +23,41 @@ def _normalize_and_validate_username(raw_username: str) -> str:
     return cleaned
 
 
+def _raise_for_postgrest_error(exc: APIError) -> None:
+    code = getattr(exc, "code", None)
+    message = getattr(exc, "message", str(exc))
+    if code in ("PGRST205", "42P01", "42703"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Database schema is not up to date. Run migrations "
+                "001_profiles_and_families.sql, 002_rls_policies.sql, and "
+                "003_usernames_and_family_settings.sql in Supabase SQL Editor."
+            ),
+        ) from exc
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"Database query failed: {message}",
+    ) from exc
+
+
 @router.get("/check-username")
 async def check_username_availability(
     username: str = Query(min_length=3, max_length=30),
     supabase: Client = Depends(get_supabase_admin),
 ) -> dict[str, bool | str]:
-    """Validate username format and check availability."""
+    """Validate username format and check availability against public.profiles."""
     normalized = _normalize_and_validate_username(username)
-    existing = (
-        supabase.table("profiles")
-        .select("id")
-        .eq("username", normalized)
-        .limit(1)
-        .execute()
-    )
+    try:
+        existing = (
+            supabase.table("profiles")
+            .select("id")
+            .eq("username", normalized)
+            .limit(1)
+            .execute()
+        )
+    except APIError as exc:
+        _raise_for_postgrest_error(exc)
     return {"username": normalized, "available": not bool(existing.data)}
 
 
@@ -45,13 +67,17 @@ async def get_my_profile(
     supabase: Client = Depends(get_supabase_admin),
 ) -> ProfileResponse:
     """Return the authenticated user's profile."""
-    result = (
-        supabase.table("profiles")
-        .select("id, email, username, full_name, avatar_url, created_at")
-        .eq("id", current_user.id)
-        .limit(1)
-        .execute()
-    )
+    try:
+        result = (
+            supabase.table("profiles")
+            .select("id, email, username, full_name, avatar_url, created_at")
+            .eq("id", current_user.id)
+            .limit(1)
+            .execute()
+        )
+    except APIError as exc:
+        _raise_for_postgrest_error(exc)
+
     if not result.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -71,28 +97,32 @@ async def update_my_profile(
     if payload.avatar_url is not None:
         updates["avatar_url"] = payload.avatar_url.strip() or None
 
-    if payload.username is not None:
-        normalized = _normalize_and_validate_username(payload.username)
-        conflict = (
+    try:
+        if payload.username is not None:
+            normalized = _normalize_and_validate_username(payload.username)
+            conflict = (
+                supabase.table("profiles")
+                .select("id")
+                .eq("username", normalized)
+                .limit(1)
+                .execute()
+            )
+            if conflict.data and conflict.data[0]["id"] != current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="That username is already taken.",
+                )
+            updates["username"] = normalized
+
+        result = (
             supabase.table("profiles")
-            .select("id")
-            .eq("username", normalized)
-            .limit(1)
+            .update(updates)
+            .eq("id", current_user.id)
             .execute()
         )
-        if conflict.data and conflict.data[0]["id"] != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="That username is already taken.",
-            )
-        updates["username"] = normalized
+    except APIError as exc:
+        _raise_for_postgrest_error(exc)
 
-    result = (
-        supabase.table("profiles")
-        .update(updates)
-        .eq("id", current_user.id)
-        .execute()
-    )
     if not result.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

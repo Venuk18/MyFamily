@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 export function ForgotPasswordPage() {
-  const { requestPasswordReset, isConfigured } = useAuth();
+  const { requestPasswordReset, isConfigured, configError } = useAuth();
   const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +40,11 @@ export function ForgotPasswordPage() {
         <h1 className="auth-title">Reset your password</h1>
         <p className="auth-subtitle">Enter your email address and we&apos;ll send you a reset link.</p>
 
+        {!isConfigured && (
+          <div className="status-banner status-error" role="alert">
+            {configError ?? "Supabase environment variables are not configured yet."}
+          </div>
+        )}
         {error && <div className="status-banner status-error" role="alert">{error}</div>}
         {success && <div className="status-banner status-success" role="status">{success}</div>}
 

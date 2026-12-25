@@ -8,7 +8,7 @@ import { checkUsernameAvailable } from "../lib/api";
 const USERNAME_REGEX = /^[a-z0-9_]{3,30}$/;
 
 export function RegisterPage() {
-  const { signUp, isConfigured } = useAuth();
+  const { signUp, isConfigured, configError } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectTo = searchParams.get("redirect") || "/";
@@ -80,8 +80,7 @@ export function RegisterPage() {
 
         {!isConfigured && (
           <div className="status-banner status-error" role="alert">
-            Supabase environment variables (<code>VITE_SUPABASE_URL</code> and{" "}
-            <code>VITE_SUPABASE_ANON_KEY</code>) are not configured yet.
+            {configError ?? "Supabase environment variables (VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY) are not configured yet."}
           </div>
         )}
 

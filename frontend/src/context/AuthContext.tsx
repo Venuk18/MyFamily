@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { useQueryClient } from "@tanstack/react-query";
-import { isSupabaseConfigured, supabase } from "../lib/supabase";
+import { isSupabaseConfigured, supabase, supabaseConfigError } from "../lib/supabase";
 
 type SignUpResult = {
   needsEmailConfirmation: boolean;
@@ -13,6 +13,7 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   isConfigured: boolean;
+  configError: string | null;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, fullName: string, username: string) => Promise<SignUpResult>;
   requestPasswordReset: (email: string) => Promise<void>;
@@ -120,6 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user: session?.user ?? null,
         loading,
         isConfigured: isSupabaseConfigured,
+        configError: supabaseConfigError,
         signIn,
         signUp,
         requestPasswordReset,
