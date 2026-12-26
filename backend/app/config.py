@@ -45,6 +45,14 @@ class Settings:
     def sarvam_api_url(self) -> str:
         return os.getenv("SARVAM_API_URL", "https://api.sarvam.ai/v2/chat/completions").strip()
 
+    @property
+    def sarvam_stt_model(self) -> str:
+        return os.getenv("SARVAM_STT_MODEL", "saaras:v4").strip() or "saaras:v4"
+
+    @property
+    def sarvam_stt_url(self) -> str:
+        return os.getenv("SARVAM_STT_URL", "https://api.sarvam.ai/speech-to-text").strip()
+
 
 @lru_cache
 def get_settings() -> Settings:

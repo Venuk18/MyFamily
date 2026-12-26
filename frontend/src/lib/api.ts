@@ -331,3 +331,57 @@ export function authorizedCatchUpAsk(conversationId: string, question: string) {
 export function listDevAccounts(): Promise<DevAccount[]> {
   return apiFetch<DevAccount[]>("/api/dev/accounts", {}, false);
 }
+
+
+export type TranscribeVoiceResult = {
+  transcribed_text: string;
+  detected_language?: string | null;
+  status: string;
+};
+
+export async function transcribeVoice(
+  audioBlob: Blob,
+  durationSec?: number,
+): Promise<TranscribeVoiceResult> {
+  const token = await getAccessToken();
+  if (!token) {
+    throw new Error("You must be signed in to transcribe voice.");
+  }
+
+  const cleanMime = (audioBlob.type || "audio/webm").split(";")[0].trim().toLowerCase();
+  const ext =
+    cleanMime === "audio/mp4" || cleanMime === "audio/m4a"
+      ? "m4a"
+      : cleanMime === "audio/ogg"
+        ? "ogg"
+        : cleanMime === "audio/wav"
+          ? "wav"
+          : "webm";
+
+  const formData = new FormData();
+  formData.append("file", audioBlob, `recording.${ext}`);
+  if (typeof durationSec === "number" && durationSec > 0) {
+    formData.append("duration_sec", String(Math.round(durationSec)));
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/voice/transcribe`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: formData,
+  });
+
+  if (!response.ok) {
+    let detail = `Transcription failed (${response.status})`;
+    try {
+      const errBody = (await response.json()) as { detail?: string };
+      if (errBody?.detail) detail = errBody.detail;
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    throw new Error(detail);
+  }
+
+  return response.json() as Promise<TranscribeVoiceResult>;
+}

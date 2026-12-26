@@ -453,3 +453,16 @@ button:focus-visible, a:focus-visible { outline: 3px solid #a4b59a; outline-offs
   .landing-features { grid-template-columns: 1fr; }
   .landing-nav { flex-wrap: wrap; gap: 12px; }
 }
+
+
+/* Phase 1 Voice STT Composer Controls */
+.voice-stt-wrap { position: relative; display: inline-flex; align-items: center; }
+.voice-mic-btn { color: #5d6858; border: 1px solid #e4e1d8; background: #faf9f6; }
+.voice-mic-btn:hover:not(:disabled) { background: #edf1eb; color: #3d5a3b; }
+.voice-recording-bar { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px; background: #fbeee9; border: 1px solid #f1d3c9; border-radius: 10px; }
+.voice-pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #c8795e; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+.voice-timer { font-size: 11px; font-weight: 700; color: #9c4a38; min-width: 32px; text-align: center; }
+.voice-transcribing-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: #edf1eb; color: #4d664e; border-radius: 10px; font-size: 11px; font-weight: 600; }
+.voice-error-popover { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 40; display: flex; align-items: center; gap: 8px; min-width: 260px; max-width: 360px; padding: 8px 10px; background: #fbeee9; border: 1px solid #f1d3c9; border-radius: 10px; color: #9c4a38; font-size: 11px; box-shadow: 0 8px 20px rgba(34, 38, 30, 0.12); }
+.voice-error-popover span { flex: 1; }

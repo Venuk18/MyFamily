@@ -8,17 +8,16 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageCircle,
-  Mic,
   Plus,
   Search,
   Send,
   Sparkles,
-  Square,
   Users,
   UsersRound,
   X,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
 import { useAuth } from "../context/AuthContext";
 import {
   createConversation,
@@ -44,11 +43,13 @@ export function RealChatPage() {
   const [draft, setDraft] = useState("");
   const [pendingAttachment, setPendingAttachment] = useState<{
     url: string;
-    type: "image" | "file" | "voice";
+    type: "image" | "file";
     name: string;
   } | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSec, setRecordingSec] = useState(0);
+  const [transcribedBanner, setTranscribedBanner] = useState<{
+    language?: string | null;
+    previousDraft: string;
+  } | null>(null);
   const [mobileShowThread, setMobileShowThread] = useState(Boolean(initialConvParam));
   const [showNewModal, setShowNewModal] = useState(false);
   const [newConvKind, setNewConvKind] = useState<"direct" | "group">("direct");
@@ -152,12 +153,6 @@ export function RealChatPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeConv?.id, messages.length, highlightMsgParam]);
 
-  useEffect(() => {
-    if (!isRecording) return;
-    const timer = window.setInterval(() => setRecordingSec((s) => s + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [isRecording]);
-
   const sendMutation = useMutation({
     mutationFn: () =>
       sendConversationMessage(activeConv!.id, {
@@ -169,6 +164,7 @@ export function RealChatPage() {
     onSuccess: async () => {
       setDraft("");
       setPendingAttachment(null);
+      setTranscribedBanner(null);
       await queryClient.invalidateQueries({ queryKey: ["real-messages", activeConv?.id] });
       await queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
     },
@@ -225,24 +221,15 @@ export function RealChatPage() {
     event.target.value = "";
   }
 
-  function handleToggleRecording() {
-    if (isRecording) {
-      const duration = Math.max(2, recordingSec);
-      setIsRecording(false);
-      setRecordingSec(0);
-      if (activeConv) {
-        sendConversationMessage(activeConv.id, {
-          content: `Voice note (${duration}s)`,
-          attachment_type: "voice",
-          attachment_name: `voice-note-${duration}s`,
-        }).then(() => {
-          queryClient.invalidateQueries({ queryKey: ["real-messages", activeConv.id] });
-          queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
-        });
-      }
-    } else {
-      setRecordingSec(0);
-      setIsRecording(true);
+  function handleTranscribed(text: string, detectedLanguage?: string | null) {
+    setTranscribedBanner({ language: detectedLanguage, previousDraft: draft });
+    setDraft((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
+  }
+
+  function handleDiscardTranscription() {
+    if (transcribedBanner) {
+      setDraft(transcribedBanner.previousDraft);
+      setTranscribedBanner(null);
     }
   }
 
@@ -486,6 +473,23 @@ export function RealChatPage() {
               </div>
             )}
 
+            {transcribedBanner && (
+              <div className="chat-pending-attachment">
+                <span>
+                  Voice transcribed
+                  {transcribedBanner.language ? ` (${transcribedBanner.language})` : ""} — edit
+                  below before sending.
+                </span>
+                <button
+                  type="button"
+                  className="button button-outline retry-btn"
+                  onClick={handleDiscardTranscription}
+                >
+                  Discard
+                </button>
+              </div>
+            )}
+
             <form className="chat-composer" onSubmit={handleSendSubmit}>
               <input
                 ref={fileInputRef}
@@ -504,33 +508,24 @@ export function RealChatPage() {
                 <ImageIcon size={18} />
               </button>
 
-              <button
-                type="button"
-                className={`icon-button ${isRecording ? "recording-active" : ""}`}
-                title={isRecording ? "Stop and send voice note" : "Record voice note"}
-                aria-label={isRecording ? "Stop and send voice note" : "Record voice note"}
-                onClick={handleToggleRecording}
-              >
-                {isRecording ? <Square size={16} /> : <Mic size={18} />}
-              </button>
-
               <input
                 type="text"
                 className="chat-composer-input"
-                placeholder={
-                  isRecording
-                    ? `Recording voice note (${recordingSec}s)...`
-                    : `Message ${activeConv.title}...`
-                }
+                placeholder={`Message ${activeConv.title}...`}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                disabled={isRecording || sendMutation.isPending}
+                disabled={sendMutation.isPending}
+              />
+
+              <VoiceMicRecorder
+                disabled={sendMutation.isPending}
+                onTranscribed={handleTranscribed}
               />
 
               <button
                 type="submit"
                 className="button button-dark chat-send-btn"
-                disabled={isRecording || sendMutation.isPending || (!draft.trim() && !pendingAttachment)}
+                disabled={sendMutation.isPending || (!draft.trim() && !pendingAttachment)}
               >
                 {sendMutation.isPending ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
                 <span>Send</span>

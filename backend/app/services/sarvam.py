@@ -229,3 +229,72 @@ async def call_sarvam_json_with_retry(
             max_tokens=max_tokens,
         )
         return parse_sarvam_json(raw_retry), model_used
+
+
+async def call_sarvam_stt(
+    audio_bytes: bytes,
+    filename: str,
+    content_type: str,
+    *,
+    language_code: str = "unknown",
+) -> tuple[str, str | None]:
+    """
+    Send an audio file to Sarvam Speech-to-Text API and return (transcript, detected_language).
+    Never logs audio contents or API keys.
+    """
+    settings = get_settings()
+    if not settings.sarvam_api_key:
+        raise SarvamConfigError("SARVAM_API_KEY is not configured on the backend.")
+
+    clean_mime = content_type.split(";", 1)[0].strip().lower() or "audio/webm"
+    headers = {"api-subscription-key": settings.sarvam_api_key}
+    files = {"file": (filename, audio_bytes, clean_mime)}
+    data = {
+        "model": settings.sarvam_stt_model,
+        "mode": "transcribe",
+        "language_code": language_code,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            response = await client.post(settings.sarvam_stt_url, headers=headers, files=files, data=data)
+    except httpx.TimeoutException as exc:
+        logger.warning("Sarvam STT timeout: model=%s", settings.sarvam_stt_model)
+        raise SarvamTimeoutError("Sarvam STT timed out while transcribing audio. Please try again.") from exc
+    except httpx.RequestError as exc:
+        logger.error("Sarvam STT transport error: model=%s err=%s", settings.sarvam_stt_model, type(exc).__name__)
+        raise SarvamAPIError(f"Could not reach Sarvam STT: {exc}") from exc
+
+    logger.info("Sarvam STT HTTP response: status=%d model=%s", response.status_code, settings.sarvam_stt_model)
+
+    if response.status_code == 429:
+        raise SarvamRateLimitError("Sarvam STT rate limit reached. Please wait a moment and retry.")
+
+    if response.status_code >= 400:
+        detail = response.text[:300]
+        try:
+            err_json = response.json()
+            if isinstance(err_json, dict):
+                detail = str(err_json.get("message") or err_json.get("detail") or err_json.get("error") or detail)
+        except Exception:
+            pass
+        raise SarvamAPIError(f"Sarvam STT returned {response.status_code}: {detail}")
+
+    try:
+        payload = response.json()
+        transcript = payload.get("transcript")
+    except (ValueError, AttributeError) as exc:
+        logger.warning("Sarvam STT parse failure: category=invalid_json")
+        raise SarvamMalformedResponseError("Sarvam STT returned an unexpected response format.") from exc
+
+    if not isinstance(transcript, str) or not transcript.strip():
+        logger.warning("Sarvam STT parse failure: category=empty_transcript")
+        raise SarvamMalformedResponseError("No speech could be recognized in the recording.")
+
+    raw_lang = payload.get("language_code")
+    detected_language = (
+        raw_lang.strip()
+        if isinstance(raw_lang, str) and raw_lang.strip() and raw_lang.strip().lower() != "unknown"
+        else None
+    )
+    return transcript.strip(), detected_language
