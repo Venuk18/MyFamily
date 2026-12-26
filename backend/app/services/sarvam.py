@@ -298,3 +298,123 @@ async def call_sarvam_stt(
         else None
     )
     return transcript.strip(), detected_language
+
+
+import base64
+
+SUPPORTED_TTS_LANGUAGES: dict[str, str] = {
+    "te-IN": "Telugu",
+    "en-IN": "English",
+    "hi-IN": "Hindi",
+    "ta-IN": "Tamil",
+    "kn-IN": "Kannada",
+    "ml-IN": "Malayalam",
+    "bn-IN": "Bengali",
+    "mr-IN": "Marathi",
+    "gu-IN": "Gujarati",
+    "pa-IN": "Punjabi",
+    "or-IN": "Odia",
+}
+
+
+def detect_tts_language(text: str) -> str:
+    """Detect BCP-47 language code from Unicode script ranges without translating."""
+    counts: dict[str, int] = {}
+    for ch in text:
+        code = ord(ch)
+        if 0x0C00 <= code <= 0x0C7F:
+            counts["te-IN"] = counts.get("te-IN", 0) + 1
+        elif 0x0900 <= code <= 0x097F:
+            counts["hi-IN"] = counts.get("hi-IN", 0) + 1
+        elif 0x0B80 <= code <= 0x0BFF:
+            counts["ta-IN"] = counts.get("ta-IN", 0) + 1
+        elif 0x0C80 <= code <= 0x0CFF:
+            counts["kn-IN"] = counts.get("kn-IN", 0) + 1
+        elif 0x0D00 <= code <= 0x0D7F:
+            counts["ml-IN"] = counts.get("ml-IN", 0) + 1
+        elif 0x0980 <= code <= 0x09FF:
+            counts["bn-IN"] = counts.get("bn-IN", 0) + 1
+        elif 0x0A80 <= code <= 0x0AFF:
+            counts["gu-IN"] = counts.get("gu-IN", 0) + 1
+        elif 0x0A00 <= code <= 0x0A7F:
+            counts["pa-IN"] = counts.get("pa-IN", 0) + 1
+        elif 0x0B00 <= code <= 0x0B7F:
+            counts["or-IN"] = counts.get("or-IN", 0) + 1
+        elif (65 <= code <= 90) or (97 <= code <= 122):
+            counts["en-IN"] = counts.get("en-IN", 0) + 1
+
+    if not counts:
+        return "en-IN"
+    return max(counts.items(), key=lambda item: item[1])[0]
+
+
+async def call_sarvam_tts(
+    text: str,
+    language_code: str,
+    *,
+    speaker: str | None = None,
+) -> bytes:
+    """
+    Synthesize speech via Sarvam AI Text-to-Speech API and return decoded WAV bytes.
+    Never logs message text or API keys.
+    """
+    settings = get_settings()
+    if not settings.sarvam_api_key:
+        raise SarvamConfigError("SARVAM_API_KEY is not configured on the backend.")
+
+    if language_code not in SUPPORTED_TTS_LANGUAGES:
+        raise ValueError(f"Unsupported TTS language code: {language_code}")
+
+    chosen_speaker = speaker or settings.sarvam_tts_speaker
+    headers = {
+        "api-subscription-key": settings.sarvam_api_key,
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "text": text,
+        "target_language_code": language_code,
+        "model": settings.sarvam_tts_model,
+        "speaker": chosen_speaker,
+        "output_audio_codec": "wav",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(settings.sarvam_tts_url, headers=headers, json=payload)
+    except httpx.TimeoutException as exc:
+        logger.warning("Sarvam TTS timeout: model=%s", settings.sarvam_tts_model)
+        raise SarvamTimeoutError("Sarvam TTS timed out while generating audio. Please try again.") from exc
+    except httpx.RequestError as exc:
+        logger.error("Sarvam TTS transport error: model=%s err=%s", settings.sarvam_tts_model, type(exc).__name__)
+        raise SarvamAPIError(f"Could not reach Sarvam TTS: {exc}") from exc
+
+    logger.info("Sarvam TTS HTTP response: status=%d model=%s lang=%s", response.status_code, settings.sarvam_tts_model, language_code)
+
+    if response.status_code == 429:
+        raise SarvamRateLimitError("Sarvam TTS rate limit reached. Please wait a moment and retry.")
+
+    if response.status_code >= 400:
+        detail = response.text[:300]
+        try:
+            err_json = response.json()
+            if isinstance(err_json, dict):
+                detail = str(err_json.get("message") or err_json.get("detail") or err_json.get("error") or detail)
+        except Exception:
+            pass
+        raise SarvamAPIError(f"Sarvam TTS returned {response.status_code}: {detail}")
+
+    try:
+        data = response.json()
+        audios = data.get("audios")
+        if not isinstance(audios, list) or not audios or not isinstance(audios[0], str):
+            raise ValueError("Missing audios[0]")
+        audio_bytes = base64.b64decode(audios[0], validate=True)
+    except Exception as exc:
+        logger.warning("Sarvam TTS parse failure: category=malformed_audio")
+        raise SarvamMalformedResponseError("Sarvam TTS returned malformed audio data.") from exc
+
+    if len(audio_bytes) < 12:
+        logger.warning("Sarvam TTS parse failure: category=empty_audio")
+        raise SarvamMalformedResponseError("Sarvam TTS returned empty audio data.")
+
+    return audio_bytes

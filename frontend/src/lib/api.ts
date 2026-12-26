@@ -385,3 +385,43 @@ export async function transcribeVoice(
 
   return response.json() as Promise<TranscribeVoiceResult>;
 }
+
+
+export async function synthesizeMessageAudio(
+  messageId: string,
+  text: string,
+  languageCode?: string,
+): Promise<{ blob: Blob; detectedLanguage: string | null }> {
+  const token = await getAccessToken();
+  if (!token) {
+    throw new Error("You must be signed in to listen to messages.");
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/voice/synthesize`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      message_id: messageId,
+      text,
+      language_code: languageCode ?? "auto",
+    }),
+  });
+
+  if (!response.ok) {
+    let detail = `Audio generation failed (${response.status})`;
+    try {
+      const errBody = (await response.json()) as { detail?: string };
+      if (errBody?.detail) detail = errBody.detail;
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    throw new Error(detail);
+  }
+
+  const blob = await response.blob();
+  const detectedLanguage = response.headers.get("X-Detected-Language");
+  return { blob, detectedLanguage };
+}

@@ -466,3 +466,15 @@ button:focus-visible, a:focus-visible { outline: 3px solid #a4b59a; outline-offs
 .voice-transcribing-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: #edf1eb; color: #4d664e; border-radius: 10px; font-size: 11px; font-weight: 600; }
 .voice-error-popover { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 40; display: flex; align-items: center; gap: 8px; min-width: 260px; max-width: 360px; padding: 8px 10px; background: #fbeee9; border: 1px solid #f1d3c9; border-radius: 10px; color: #9c4a38; font-size: 11px; box-shadow: 0 8px 20px rgba(34, 38, 30, 0.12); }
 .voice-error-popover span { flex: 1; }
+
+
+/* Phase 2 Message TTS Listen Controls */
+.chat-bubble-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px; }
+.chat-bubble-footer .chat-message-time { margin-top: 0; margin-left: auto; }
+.msg-listen-wrap { display: inline-flex; align-items: center; }
+.msg-listen-controls { display: inline-flex; align-items: center; gap: 4px; }
+.msg-listen-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 0; border-radius: 6px; background: rgba(0, 0, 0, 0.06); color: inherit; font-size: 10px; cursor: pointer; opacity: 0.85; transition: opacity .15s ease, background .15s ease; }
+.chat-bubble-out .msg-listen-btn { background: rgba(255, 255, 255, 0.16); }
+.msg-listen-btn:hover { opacity: 1; }
+.msg-listen-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; opacity: 0.85; }
+.msg-listen-error { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; color: #b44b39; background: #fbeee9; padding: 2px 6px; border-radius: 6px; }

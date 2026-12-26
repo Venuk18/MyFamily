@@ -137,3 +137,143 @@ async def transcribe_voice(
                 os.unlink(tmp_path)
             except OSError:
                 pass
+
+
+import hashlib
+from collections import OrderedDict
+from fastapi import Response
+from postgrest.exceptions import APIError
+from supabase import Client
+from app.config import get_settings
+from app.services.sarvam import SUPPORTED_TTS_LANGUAGES, call_sarvam_tts, detect_tts_language
+from app.supabase_client import get_supabase_admin
+
+MAX_TTS_CHARS = 2500
+MAX_TTS_CACHE_ITEMS = 100
+_tts_audio_cache: OrderedDict[tuple[str, str, str, str, str], bytes] = OrderedDict()
+
+
+def reset_tts_cache() -> None:
+    """Clear in-memory TTS audio cache (intended for tests)."""
+    _tts_audio_cache.clear()
+
+
+class SynthesizeRequest(BaseModel):
+    message_id: str
+    text: str | None = None
+    language_code: str | None = None
+
+
+@router.post("/synthesize")
+async def synthesize_voice(
+    payload: SynthesizeRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> Response:
+    """
+    Generate speech (WAV) for an authorized message in its original language.
+    Loads authoritative message text from the database and caches by content hash.
+    """
+    _enforce_rate_limit(current_user.id)
+
+    try:
+        msg_res = (
+            supabase.table("messages")
+            .select("id, conversation_id, content")
+            .eq("id", payload.message_id)
+            .limit(1)
+            .execute()
+        )
+    except APIError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Messaging database is unavailable.",
+        ) from exc
+
+    if not msg_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
+
+    msg_row = msg_res.data[0]
+    part_res = (
+        supabase.table("conversation_participants")
+        .select("user_id")
+        .eq("conversation_id", msg_row["conversation_id"])
+        .eq("user_id", current_user.id)
+        .limit(1)
+        .execute()
+    )
+    if not part_res.data:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this message.",
+        )
+
+    authoritative_text = (msg_row.get("content") or "").strip()
+    if payload.text is not None and payload.text.strip() != authoritative_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Submitted text does not match the authorized message content.",
+        )
+
+    if not authoritative_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Message has no text to synthesize.",
+        )
+    if len(authoritative_text) > MAX_TTS_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Message exceeds the {MAX_TTS_CHARS}-character TTS limit.",
+        )
+
+    requested_lang = (payload.language_code or "").strip()
+    if not requested_lang or requested_lang.lower() == "auto":
+        resolved_lang = detect_tts_language(authoritative_text)
+    elif requested_lang in SUPPORTED_TTS_LANGUAGES:
+        resolved_lang = requested_lang
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unsupported TTS language '{requested_lang}'.",
+        )
+
+    settings = get_settings()
+    text_hash = hashlib.sha256(authoritative_text.encode("utf-8")).hexdigest()
+    cache_key = (
+        msg_row["id"],
+        text_hash,
+        resolved_lang,
+        settings.sarvam_tts_model,
+        settings.sarvam_tts_speaker,
+    )
+
+    if cache_key in _tts_audio_cache:
+        _tts_audio_cache.move_to_end(cache_key)
+        return Response(
+            content=_tts_audio_cache[cache_key],
+            media_type="audio/wav",
+            headers={"X-Detected-Language": resolved_lang, "X-TTS-Cache": "HIT"},
+        )
+
+    try:
+        audio_bytes = await call_sarvam_tts(authoritative_text, resolved_lang)
+    except SarvamConfigError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except SarvamRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except SarvamTimeoutError as exc:
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+    except SarvamMalformedResponseError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except SarvamAPIError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    _tts_audio_cache[cache_key] = audio_bytes
+    if len(_tts_audio_cache) > MAX_TTS_CACHE_ITEMS:
+        _tts_audio_cache.popitem(last=False)
+
+    return Response(
+        content=audio_bytes,
+        media_type="audio/wav",
+        headers={"X-Detected-Language": resolved_lang, "X-TTS-Cache": "MISS"},
+    )

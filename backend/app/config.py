@@ -53,6 +53,18 @@ class Settings:
     def sarvam_stt_url(self) -> str:
         return os.getenv("SARVAM_STT_URL", "https://api.sarvam.ai/speech-to-text").strip()
 
+    @property
+    def sarvam_tts_model(self) -> str:
+        return os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash").strip() or "bulbul:v4-flash"
+
+    @property
+    def sarvam_tts_speaker(self) -> str:
+        return os.getenv("SARVAM_TTS_SPEAKER", "simran_en_customer").strip() or "simran_en_customer"
+
+    @property
+    def sarvam_tts_url(self) -> str:
+        return os.getenv("SARVAM_TTS_URL", "https://api.sarvam.ai/text-to-speech").strip()
+
 
 @lru_cache
 def get_settings() -> Settings:
