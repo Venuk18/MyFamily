@@ -520,3 +520,30 @@ button:focus-visible, a:focus-visible { outline: 3px solid #a4b59a; outline-offs
 .activity-detail-body h4 { margin: 4px 0 0; font-size: 12px; font-weight: 650; }
 .proposal-card { padding: 12px; background: #fff; border: 1px solid #d5ded0; border-left: 3px solid #61715d; border-radius: 10px; }
 .proposal-card-head { display: flex; align-items: center; gap: 6px; color: #4d664e; font-size: 12.5px; margin-bottom: 6px; }
+
+
+/* Milestone 3 Tasks Dashboard & Filters */
+.tasks-page { display: grid; gap: 16px; }
+.tasks-stats-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.tasks-filter-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.tasks-filter-bar select, .tasks-filter-bar input[type="date"] { min-height: 36px; padding: 4px 10px; background: #faf9f6; border: 1px solid #e4e1d8; border-radius: 9px; font-size: 11.5px; color: #252923; }
+@media (max-width: 850px) { .tasks-stats-grid { grid-template-columns: repeat(2, 1fr); } }
+.assistant-findings { display: grid; gap: 6px; margin-top: 2px; }
+.finding-pill { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 6px 10px; border-radius: 8px; background: #fff; border: 1px solid #e4e1d8; font-size: 12px; color: #2b3029; }
+.finding-kind { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 6px; border-radius: 999px; background: #eef2ea; color: #4d664e; }
+.finding-suggestion .finding-kind { background: #f6efe6; color: #9a5d25; }
+.finding-unresolved .finding-kind { background: #fbeaea; color: #9e3a3a; }
+.finding-deadline .finding-kind { background: #eef1f7; color: #3d5680; }
+.proposal-workflow { margin: 6px 0 0 18px; padding: 0; font-size: 12px; color: #464b43; display: grid; gap: 3px; }
+.proposal-edit-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.proposal-edit-row input { flex: 1 1 200px; padding: 6px 10px; border: 1px solid #d9d5cb; border-radius: 8px; font-size: 12.5px; }
+.proposal-edit-row select { padding: 6px 10px; border: 1px solid #d9d5cb; border-radius: 8px; font-size: 12.5px; background: #fff; }
+.activity-discovery-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; }
+.discovery-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.discovery-chip-active { background: #61715d !important; color: #fff !important; border-color: #61715d !important; }
+.discovery-search-wrap { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid #dfd9cd; border-radius: 999px; background: #fff; min-width: 220px; }
+.discovery-search-wrap input { border: 0; outline: none; background: transparent; font-size: 12.5px; width: 100%; }
+.timing-toggle { display: flex; gap: 8px; }
+.activity-card-hit { display: grid; gap: 6px; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; width: 100%; color: inherit; }
+.activity-card-summary { font-size: 12px; color: #5f655c; line-height: 1.4; }
+.activity-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #efece4; }

@@ -17,3 +17,7 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
    (default `'en-IN'`) to `public.profiles`.
 6. `migrations/006_family_activities.sql` — creates `family_activities` and
    `family_activity_participants` with RLS policies and Supabase Realtime.
+7. `migrations/007_family_tasks_and_notifications.sql` — creates `family_tasks`
+   and `family_notifications` with RLS policies and Supabase Realtime.
+8. `migrations/008_activity_participation_policy.sql` — adds `participation_policy`
+   (`'open'` / `'invite_only'`) to `family_activities` and open-join RLS policy.

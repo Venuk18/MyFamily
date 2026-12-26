@@ -10,6 +10,7 @@ const listActivitiesMock = vi.fn();
 const listMembersMock = vi.fn();
 const createActivityMock = vi.fn();
 const respondRsvpMock = vi.fn();
+const inviteParticipantsMock = vi.fn();
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ user: { id: "u1", email: "arjun@example.com" }, loading: false }),
@@ -20,10 +21,11 @@ vi.mock("../lib/api", async (importOriginal) => {
   return {
     ...actual,
     listFamilies: (...args: unknown[]) => listFamiliesMock(...args),
-    listFamilyActivities: (...args: unknown[]) => listActivitiesMock(...args),
     listFamilyMembers: (...args: unknown[]) => listMembersMock(...args),
+    listFamilyActivities: (...args: unknown[]) => listActivitiesMock(...args),
     createFamilyActivity: (...args: unknown[]) => createActivityMock(...args),
     respondToActivityInvitation: (...args: unknown[]) => respondRsvpMock(...args),
+    inviteActivityParticipants: (...args: unknown[]) => inviteParticipantsMock(...args),
   };
 });
 
@@ -116,7 +118,8 @@ describe("ActivitiesPage", () => {
 
     // Open details modal
     fireEvent.click(screen.getByRole("button", { name: /Sunday Family Dinner/i }));
-    expect(await screen.findByText(/Participants \(2\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Participating Members \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Pending Invitations \(1\)/i)).toBeInTheDocument();
 
     // Open Create modal and submit
     fireEvent.click(screen.getByRole("button", { name: /Create Activity/i }));
@@ -137,6 +140,146 @@ describe("ActivitiesPage", () => {
           activity_date: "2028-02-01",
         }),
       );
+    });
+  });
+
+  it("discovers activities by category, parses structured instructions/rules, and joins voluntarily", async () => {
+    const structuredDesc = [
+      "Fun 15-minute family trivia challenge.",
+      "Duration: 15 min | Participants: 4 | Difficulty: easy | Mode: remote",
+      "Materials: Paper, Pens",
+      "Instructions:\n1. Write 3 questions\n2. Guess answers",
+      "Rules:\n- No peeking",
+      "Why this suits your group: Quick and fun for everyone.",
+    ].join("\n\n");
+
+    listActivitiesMock.mockResolvedValueOnce([
+      {
+        id: "act-game",
+        family_id: "fam-1",
+        title: "Who Knows the Family Best",
+        description: structuredDesc,
+        category: "general",
+        activity_date: "2027-02-10",
+        status: "confirmed",
+        created_by: "u2",
+        participants: [
+          { user_id: "u2", full_name: "Priya Sharma", rsvp_status: "accepted" },
+        ],
+      },
+      {
+        id: "act-dinner",
+        family_id: "fam-1",
+        title: "Sunday Dinner",
+        description: "Dinner at home",
+        category: "dinner",
+        activity_date: "2027-02-12",
+        status: "proposed",
+        created_by: "u2",
+        participants: [],
+      },
+    ]);
+
+    respondRsvpMock.mockResolvedValueOnce({
+      id: "act-game",
+      family_id: "fam-1",
+      title: "Who Knows the Family Best",
+      description: structuredDesc,
+      category: "general",
+      activity_date: "2027-02-10",
+      status: "confirmed",
+      created_by: "u2",
+      participants: [
+        { user_id: "u2", full_name: "Priya Sharma", rsvp_status: "accepted" },
+        { user_id: "u1", full_name: "Arjun Sharma", rsvp_status: "accepted" },
+      ],
+    });
+
+    renderActivities();
+    expect(await screen.findByText("Who Knows the Family Best")).toBeInTheDocument();
+    expect(screen.getByText("Sunday Dinner")).toBeInTheDocument();
+
+    // Filter by Quick Games
+    fireEvent.click(screen.getByRole("tab", { name: "Quick Games" }));
+    expect(screen.getByText("Who Knows the Family Best")).toBeInTheDocument();
+    expect(screen.queryByText("Sunday Dinner")).not.toBeInTheDocument();
+
+    // Open details modal and verify parsed metadata
+    fireEvent.click(screen.getByText("Who Knows the Family Best"));
+    expect(await screen.findByText("Materials Required")).toBeInTheDocument();
+    expect(screen.getByText("Paper, Pens")).toBeInTheDocument();
+    expect(screen.getByText("Write 3 questions")).toBeInTheDocument();
+    expect(screen.getByText("No peeking")).toBeInTheDocument();
+
+    // Join activity from modal
+    fireEvent.click(screen.getByRole("button", { name: /Join Activity/i }));
+    await waitFor(() => {
+      expect(respondRsvpMock).toHaveBeenCalledWith("act-game", "accepted");
+    });
+  });
+
+  it("enforces invite-only restriction for non-invited members and allows post-creation invitations", async () => {
+    listActivitiesMock.mockResolvedValueOnce([
+      {
+        id: "act-priv",
+        family_id: "fam-1",
+        title: "Secret Birthday Prep",
+        description: "Invite-only planning",
+        category: "birthday",
+        activity_date: "2027-03-10",
+        status: "proposed",
+        participation_policy: "invite_only",
+        created_by: "u1",
+        participants: [{ user_id: "u1", full_name: "Arjun Sharma", rsvp_status: "accepted" }],
+      },
+      {
+        id: "act-other-priv",
+        family_id: "fam-1",
+        title: "Priya's Invite-Only Craft",
+        description: "Private session",
+        category: "general",
+        activity_date: "2027-03-11",
+        status: "proposed",
+        participation_policy: "invite_only",
+        created_by: "u2",
+        participants: [{ user_id: "u2", full_name: "Priya Sharma", rsvp_status: "accepted" }],
+      },
+    ]);
+
+    inviteParticipantsMock.mockResolvedValueOnce({
+      id: "act-priv",
+      family_id: "fam-1",
+      title: "Secret Birthday Prep",
+      description: "Invite-only planning",
+      category: "birthday",
+      activity_date: "2027-03-10",
+      status: "proposed",
+      participation_policy: "invite_only",
+      created_by: "u1",
+      participants: [
+        { user_id: "u1", full_name: "Arjun Sharma", rsvp_status: "accepted" },
+        { user_id: "u2", full_name: "Priya Sharma", rsvp_status: "pending" },
+      ],
+    });
+
+    renderActivities();
+    expect(await screen.findByText("Priya's Invite-Only Craft")).toBeInTheDocument();
+
+    // Non-invited member sees details of invite-only activity but cannot join
+    fireEvent.click(screen.getByText("Priya's Invite-Only Craft"));
+    expect(await screen.findByText(/This activity is invitation-only/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Join Activity/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Close details/i }));
+
+    // Creator opens Invite Members from details modal and invites Priya
+    fireEvent.click(screen.getByText("Secret Birthday Prep"));
+    fireEvent.click(await screen.findByRole("button", { name: /Invite Members/i }));
+    expect(await screen.findByText(/Already Invited \(1\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Select all/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Send Invitations \(1\)/i }));
+
+    await waitFor(() => {
+      expect(inviteParticipantsMock).toHaveBeenCalledWith("act-priv", ["u2"]);
     });
   });
 });

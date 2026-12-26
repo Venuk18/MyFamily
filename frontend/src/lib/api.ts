@@ -475,6 +475,17 @@ export type AssistantSourceReference = {
   snippet: string;
 };
 
+export type AssistantFinding = {
+  kind: "decision" | "suggestion" | "commitment" | "unresolved" | "deadline" | "recommendation";
+  text: string;
+  source_message_ids: string[];
+};
+
+export type AssistantHistoryTurn = {
+  question: string;
+  reply: string;
+};
+
 export type AssistantChatResult = {
   family_id: string;
   family_name: string;
@@ -483,17 +494,28 @@ export type AssistantChatResult = {
   found_in_family_data: boolean;
   source_message_ids: string[];
   sources: AssistantSourceReference[];
+  findings?: AssistantFinding[];
   activity_proposal?: ActivityProposal | null;
+  task_proposal?: TaskProposal | null;
+  recommended_tasks?: TaskProposal[];
+  suggested_followups?: string[];
+  confidence_note?: string | null;
   model_used: string;
 };
 
 export function askFamilyAssistant(
   familyId: string,
   question: string,
+  options?: { history?: AssistantHistoryTurn[]; timezone?: string },
 ): Promise<AssistantChatResult> {
   return apiFetch<AssistantChatResult>("/api/v1/assistant/chat", {
     method: "POST",
-    body: JSON.stringify({ family_id: familyId, question }),
+    body: JSON.stringify({
+      family_id: familyId,
+      question,
+      history: options?.history ?? [],
+      timezone: options?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }),
   });
 }
 
@@ -520,6 +542,8 @@ export type ActivityParticipant = {
   responded_at?: string | null;
 };
 
+export type ParticipationPolicy = "open" | "invite_only";
+
 export type ActivityRecord = {
   id: string;
   family_id: string;
@@ -531,16 +555,29 @@ export type ActivityRecord = {
   end_time?: string | null;
   location?: string | null;
   status: ActivityStatus;
+  participation_policy?: ParticipationPolicy;
   created_by: string;
   created_at?: string | null;
   updated_at?: string | null;
   participants: ActivityParticipant[];
+  related_tasks?: { id: string; title: string; status: string; priority: string; due_date?: string | null }[];
 };
 
 export type ActivityProposal = {
   title: string;
   description: string;
   category: ActivityCategory;
+  activity_type?: string;
+  target_group_type?: string;
+  duration_minutes?: number | null;
+  materials?: string[];
+  participant_count?: number | null;
+  difficulty?: string;
+  instructions?: string[];
+  rules?: string[];
+  participation_mode?: string;
+  reason?: string | null;
+  source_message_ids?: string[];
   activity_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
@@ -566,6 +603,7 @@ export function createFamilyActivity(payload: {
   end_time?: string | null;
   location?: string | null;
   status?: "proposed" | "confirmed";
+  participation_policy?: ParticipationPolicy;
   participant_ids?: string[];
   idempotency_key?: string;
 }): Promise<ActivityRecord> {
@@ -586,6 +624,7 @@ export function updateFamilyActivity(
     end_time?: string | null;
     location?: string | null;
     status?: ActivityStatus;
+    participation_policy?: ParticipationPolicy;
   },
 ): Promise<ActivityRecord> {
   return apiFetch<ActivityRecord>(`/api/v1/activities/${encodeURIComponent(activityId)}`, {
@@ -600,6 +639,16 @@ export function cancelFamilyActivity(activityId: string): Promise<ActivityRecord
   });
 }
 
+export function inviteActivityParticipants(
+  activityId: string,
+  participantIds: string[],
+): Promise<ActivityRecord> {
+  return apiFetch<ActivityRecord>(`/api/v1/activities/${encodeURIComponent(activityId)}/participants`, {
+    method: "POST",
+    body: JSON.stringify({ participant_ids: participantIds }),
+  });
+}
+
 export function respondToActivityInvitation(
   activityId: string,
   rsvpStatus: "accepted" | "declined",
@@ -611,4 +660,148 @@ export function respondToActivityInvitation(
       body: JSON.stringify({ rsvp_status: rsvpStatus }),
     },
   );
+}
+
+
+export type TaskPriority = "low" | "medium" | "high" | "urgent";
+export type TaskStatus = "pending" | "in_progress" | "completed" | "cancelled";
+
+export type TaskRecord = {
+  id: string;
+  family_id: string;
+  title: string;
+  description: string;
+  created_by: string;
+  created_by_name: string;
+  assigned_to?: string | null;
+  assigned_to_name?: string | null;
+  activity_id?: string | null;
+  linked_activity?: { id: string; title: string; activity_date: string; status: string } | null;
+  due_date?: string | null;
+  due_time?: string | null;
+  priority: TaskPriority;
+  status: TaskStatus;
+  is_overdue: boolean;
+  completed_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type TaskDashboardCounts = {
+  total: number;
+  pending: number;
+  in_progress: number;
+  completed: number;
+  overdue: number;
+};
+
+export type TaskListResult = {
+  counts: TaskDashboardCounts;
+  items: TaskRecord[];
+};
+
+export type TaskProposal = {
+  action: "create" | "update";
+  task_id?: string | null;
+  title: string;
+  description: string;
+  assigned_to_id?: string | null;
+  assigned_to_name?: string | null;
+  due_date?: string | null;
+  priority: TaskPriority;
+  status?: TaskStatus | null;
+  activity_id?: string | null;
+  reason?: string | null;
+  workflow_steps?: string[];
+  source_message_ids?: string[];
+  missing_fields: string[];
+  ready_to_confirm: boolean;
+};
+
+export type NotificationRecord = {
+  id: string;
+  family_id: string;
+  user_id: string;
+  task_id?: string | null;
+  kind: string;
+  message: string;
+  is_read: boolean;
+  created_at?: string | null;
+};
+
+export function listFamilyTasks(params: {
+  familyId: string;
+  view?: "all" | "mine" | "assigned_by_me" | "completed" | "overdue";
+  status?: string;
+  priority?: string;
+  assignedTo?: string;
+  dueDate?: string;
+  q?: string;
+}): Promise<TaskListResult> {
+  const sp = new URLSearchParams({ family_id: params.familyId });
+  if (params.view) sp.set("view", params.view);
+  if (params.status) sp.set("status", params.status);
+  if (params.priority) sp.set("priority", params.priority);
+  if (params.assignedTo) sp.set("assigned_to", params.assignedTo);
+  if (params.dueDate) sp.set("due_date", params.dueDate);
+  if (params.q) sp.set("q", params.q);
+  return apiFetch<TaskListResult>(`/api/v1/tasks?${sp.toString()}`);
+}
+
+export function createFamilyTask(payload: {
+  family_id: string;
+  title: string;
+  description?: string;
+  assigned_to?: string | null;
+  activity_id?: string | null;
+  due_date?: string | null;
+  due_time?: string | null;
+  priority?: TaskPriority;
+  idempotency_key?: string;
+}): Promise<TaskRecord> {
+  return apiFetch<TaskRecord>("/api/v1/tasks", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateFamilyTask(
+  taskId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    assigned_to?: string | null;
+    activity_id?: string | null;
+    due_date?: string | null;
+    due_time?: string | null;
+    priority?: TaskPriority;
+    status?: TaskStatus;
+  },
+): Promise<TaskRecord> {
+  return apiFetch<TaskRecord>(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function completeFamilyTask(taskId: string): Promise<TaskRecord> {
+  return apiFetch<TaskRecord>(`/api/v1/tasks/${encodeURIComponent(taskId)}/complete`, {
+    method: "POST",
+  });
+}
+
+export function cancelFamilyTask(taskId: string): Promise<TaskRecord> {
+  return apiFetch<TaskRecord>(`/api/v1/tasks/${encodeURIComponent(taskId)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export function listMyNotifications(): Promise<NotificationRecord[]> {
+  return apiFetch<NotificationRecord[]>("/api/v1/tasks/notifications/me");
+}
+
+export function markNotificationRead(notificationId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/tasks/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: "POST",
+  });
 }

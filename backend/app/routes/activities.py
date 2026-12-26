@@ -12,6 +12,7 @@ from app.schemas_activities import (
     ActivityResponse,
     ActivityUpdateRequest,
     InviteParticipantsRequest,
+    RelatedTaskSummary,
     RsvpUpdateRequest,
 )
 from app.supabase_client import get_supabase_admin
@@ -90,6 +91,29 @@ def _hydrate_activities(supabase: Client, activity_rows: list[dict]) -> list[Act
             )
         )
 
+    tasks_by_act: dict[str, list[RelatedTaskSummary]] = {}
+    try:
+        tasks_res = (
+            supabase.table("family_tasks")
+            .select("id, activity_id, title, status, priority, due_date")
+            .in_("activity_id", act_ids)
+            .execute()
+        )
+        for t in tasks_res.data or []:
+            aid = t.get("activity_id")
+            if aid:
+                tasks_by_act.setdefault(aid, []).append(
+                    RelatedTaskSummary(
+                        id=t["id"],
+                        title=t["title"],
+                        status=t.get("status") or "pending",
+                        priority=t.get("priority") or "medium",
+                        due_date=str(t["due_date"]) if t.get("due_date") else None,
+                    )
+                )
+    except APIError:
+        pass
+
     return [
         ActivityResponse(
             id=row["id"],
@@ -102,10 +126,12 @@ def _hydrate_activities(supabase: Client, activity_rows: list[dict]) -> list[Act
             end_time=row.get("end_time"),
             location=row.get("location"),
             status=row.get("status") or "proposed",
+            participation_policy=row.get("participation_policy") or "open",
             created_by=row["created_by"],
             created_at=row.get("created_at"),
             updated_at=row.get("updated_at"),
             participants=parts_by_act.get(row["id"], []),
+            related_tasks=tasks_by_act.get(row["id"], []),
         )
         for row in activity_rows
     ]
@@ -219,12 +245,21 @@ async def create_family_activity(
             "end_time": payload.end_time,
             "location": payload.location.strip() if payload.location and payload.location.strip() else None,
             "status": payload.status,
+            "participation_policy": payload.participation_policy,
             "created_by": current_user.id,
         }
         if payload.idempotency_key:
             insert_data["idempotency_key"] = payload.idempotency_key
 
-        created_res = supabase.table("family_activities").insert(insert_data).execute()
+        try:
+            created_res = supabase.table("family_activities").insert(insert_data).execute()
+        except APIError as exc:
+            msg = str(exc)
+            if payload.participation_policy == "open" and ("participation_policy" in msg or "PGRST204" in msg or "42703" in msg):
+                insert_data.pop("participation_policy", None)
+                created_res = supabase.table("family_activities").insert(insert_data).execute()
+            else:
+                raise
         activity = created_res.data[0]
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -286,6 +321,8 @@ async def update_family_activity(
         updates["location"] = payload.location.strip() or None
     if payload.status is not None:
         updates["status"] = payload.status
+    if payload.participation_policy is not None:
+        updates["participation_policy"] = payload.participation_policy
 
     if not updates:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No fields provided to update.")
@@ -329,6 +366,11 @@ async def add_activity_participants(
     """Invite additional eligible family members (creator or family owner/admin only)."""
     activity, membership = _load_activity_and_require_member(supabase, activity_id, current_user.id)
     _require_creator_or_admin(activity, membership, current_user.id)
+    if activity.get("status") == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot invite members to a cancelled activity.",
+        )
 
     unique_ids = list(dict.fromkeys(payload.participant_ids))
     fam_members_res = (
@@ -373,8 +415,13 @@ async def respond_to_activity_invitation(
     current_user: AuthenticatedUser = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_admin),
 ) -> ActivityResponse:
-    """Allow an invited family member to accept or decline their own invitation."""
+    """Allow an authorized family member to join, accept, or decline an activity."""
     activity, _ = _load_activity_and_require_member(supabase, activity_id, current_user.id)
+    if activity.get("status") == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot respond to a cancelled activity.",
+        )
 
     existing = (
         supabase.table("family_activity_participants")
@@ -384,18 +431,32 @@ async def respond_to_activity_invitation(
         .limit(1)
         .execute()
     )
-    if not existing.data:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="You are not invited to this activity.",
-        )
-
     now_iso = datetime.now(timezone.utc).isoformat()
-    (
-        supabase.table("family_activity_participants")
-        .update({"rsvp_status": payload.rsvp_status, "responded_at": now_iso})
-        .eq("activity_id", activity_id)
-        .eq("user_id", current_user.id)
-        .execute()
-    )
+    if existing.data:
+        (
+            supabase.table("family_activity_participants")
+            .update({"rsvp_status": payload.rsvp_status, "responded_at": now_iso})
+            .eq("activity_id", activity_id)
+            .eq("user_id", current_user.id)
+            .execute()
+        )
+    else:
+        policy = activity.get("participation_policy") or "open"
+        if policy == "invite_only":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This activity is invitation-only. Ask the creator or an admin to invite you.",
+            )
+        (
+            supabase.table("family_activity_participants")
+            .insert(
+                {
+                    "activity_id": activity_id,
+                    "user_id": current_user.id,
+                    "rsvp_status": payload.rsvp_status,
+                    "responded_at": now_iso,
+                }
+            )
+            .execute()
+        )
     return _hydrate_activities(supabase, [activity])[0]

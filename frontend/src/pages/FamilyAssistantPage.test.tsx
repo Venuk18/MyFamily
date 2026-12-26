@@ -9,6 +9,7 @@ import { FamilyAssistantPage } from "./FamilyAssistantPage";
 const listFamiliesMock = vi.fn();
 const askFamilyAssistantMock = vi.fn();
 const createFamilyActivityMock = vi.fn();
+const createFamilyTaskMock = vi.fn();
 
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
@@ -17,6 +18,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     listFamilies: (...args: unknown[]) => listFamiliesMock(...args),
     askFamilyAssistant: (...args: unknown[]) => askFamilyAssistantMock(...args),
     createFamilyActivity: (...args: unknown[]) => createFamilyActivityMock(...args),
+    createFamilyTask: (...args: unknown[]) => createFamilyTaskMock(...args),
   };
 });
 
@@ -184,5 +186,228 @@ describe("FamilyAssistantPage", () => {
       );
     });
     expect(await screen.findByText(/Created "Family Dinner"/i)).toBeInTheDocument();
+  });
+
+  it("renders AI task proposal and creates task only after explicit confirmation", async () => {
+    askFamilyAssistantMock.mockResolvedValueOnce({
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      question: "Assign Priya to buy groceries",
+      reply: "I can create this task for Priya.",
+      found_in_family_data: true,
+      source_message_ids: [],
+      sources: [],
+      task_proposal: {
+        action: "create",
+        title: "Buy groceries",
+        description: "Milk and veggies",
+        assigned_to_id: "u2",
+        assigned_to_name: "Priya Sharma",
+        due_date: "2028-01-12",
+        priority: "medium",
+        missing_fields: [],
+        ready_to_confirm: true,
+      },
+      model_used: "sarvam-105b-conversations",
+    });
+
+    createFamilyTaskMock.mockResolvedValueOnce({
+      id: "task-new",
+      family_id: "fam-1",
+      title: "Buy groceries",
+      description: "Milk and veggies",
+      created_by: "u1",
+      created_by_name: "Arjun Sharma",
+      assigned_to: "u2",
+      assigned_to_name: "Priya Sharma",
+      priority: "medium",
+      status: "pending",
+      is_overdue: false,
+    });
+
+    renderAssistant();
+    await screen.findByRole("heading", { name: /Family AI Assistant/i });
+
+    const input = screen.getByLabelText(/Ask a question about your family/i);
+    fireEvent.change(input, { target: { value: "Assign Priya to buy groceries" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
+
+    expect(await screen.findByText(/Proposed Task \(Create\): Buy groceries/i)).toBeInTheDocument();
+    expect(createFamilyTaskMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Create Task/i }));
+    await waitFor(() => {
+      expect(createFamilyTaskMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          family_id: "fam-1",
+          title: "Buy groceries",
+          assigned_to: "u2",
+        }),
+      );
+    });
+    expect(await screen.findByText(/Saved "Buy groceries"/i)).toBeInTheDocument();
+  });
+
+  it("renders proactive task recommendations, findings, follow-ups with history, and strips svg artifacts", async () => {
+    askFamilyAssistantMock
+      .mockResolvedValueOnce({
+        family_id: "fam-1",
+        family_name: "The Sharmas",
+        question: "Propose a best task.",
+        reply: "I found something worth following up on. <svg><path d='M0 0'/></svg> Let's finalize the Coorg homestay booking.",
+        found_in_family_data: true,
+        source_message_ids: ["m1"],
+        sources: [
+          {
+            message_id: "m1",
+            conversation_id: "conv-1",
+            conversation_title: "Main Family",
+            sender_name: "Neha",
+            timestamp: "2026-12-25T10:05:00Z",
+            snippet: "Let's book the homestay by Wednesday before prices go up.",
+          },
+        ],
+        findings: [
+          { kind: "suggestion", text: "Book homestay by Wednesday", source_message_ids: ["m1"] },
+          { kind: "commitment", text: "Sneha offered to share options tonight", source_message_ids: ["m1"] },
+        ],
+        recommended_tasks: [
+          {
+            action: "create",
+            title: "Finalize Coorg homestay booking",
+            description: "Review options and book before Wednesday.",
+            assigned_to_id: null,
+            assigned_to_name: null,
+            due_date: null,
+            priority: "high",
+            reason: "Neha noted prices may go up after Wednesday.",
+            workflow_steps: ["Sneha shares options tonight", "Family reviews options"],
+            missing_fields: [],
+            ready_to_confirm: true,
+          },
+        ],
+        suggested_followups: ["Why this task?"],
+        model_used: "sarvam-105b-conversations",
+      })
+      .mockResolvedValueOnce({
+        family_id: "fam-1",
+        family_name: "The Sharmas",
+        question: "Why this task?",
+        reply: "Because prices may increase after Wednesday.",
+        found_in_family_data: true,
+        source_message_ids: ["m1"],
+        sources: [],
+        model_used: "sarvam-105b-conversations",
+      });
+
+    renderAssistant();
+    await screen.findByRole("heading", { name: /Family AI Assistant/i });
+
+    fireEvent.click(screen.getByRole("button", { name: "Propose a best task." }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
+
+    expect(
+      await screen.findByText(/I found something worth following up on\. Let's finalize the Coorg homestay booking\./i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/<svg/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Suggestion")).toBeInTheDocument();
+    expect(screen.getByText("Commitment")).toBeInTheDocument();
+    expect(screen.getByText(/Neha noted prices may go up after Wednesday\./i)).toBeInTheDocument();
+    expect(screen.getByText("Sneha shares options tonight")).toBeInTheDocument();
+
+    // Clicking follow-up sends previous turn in history
+    fireEvent.click(screen.getByRole("button", { name: "Why this task?" }));
+    await waitFor(() => {
+      expect(askFamilyAssistantMock).toHaveBeenCalledTimes(2);
+    });
+    expect(askFamilyAssistantMock.mock.calls[1][2]).toEqual(
+      expect.objectContaining({
+        history: [
+          expect.objectContaining({
+            question: "Propose a best task.",
+          }),
+        ],
+      }),
+    );
+    expect(await screen.findByText("Because prices may increase after Wednesday.")).toBeInTheDocument();
+  });
+
+  it("renders rich activity proposal card with instructions, rules, edit, and confirms creation", async () => {
+    askFamilyAssistantMock.mockResolvedValueOnce({
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      question: "We have 20 minutes. What can we do?",
+      reply: "I have an idea for your group! How about a 20-minute Who Knows the Group Best challenge?",
+      found_in_family_data: true,
+      source_message_ids: [],
+      sources: [],
+      activity_proposal: {
+        title: "Who Knows the Group Best",
+        description: "Quick trivia challenge about favorite memories.",
+        category: "general",
+        activity_type: "quick_game",
+        target_group_type: "family",
+        duration_minutes: 20,
+        materials: ["Paper"],
+        participant_count: 6,
+        difficulty: "easy",
+        instructions: ["Write 3 fun questions", "Take turns guessing"],
+        rules: ["No hints from others"],
+        participation_mode: "remote",
+        reason: "Great 20-minute bonding game everyone can play remotely.",
+        activity_date: null,
+        suggested_participant_ids: ["u1"],
+        missing_fields: [],
+        ready_to_confirm: true,
+      },
+      model_used: "sarvam-105b-conversations",
+    });
+
+    createFamilyActivityMock.mockResolvedValueOnce({
+      id: "act-stage1",
+      family_id: "fam-1",
+      title: "Family Trivia Night",
+      description: "Quick trivia challenge about favorite memories.",
+      category: "general",
+      activity_date: "2027-03-01",
+      status: "proposed",
+      created_by: "u1",
+      participants: [],
+    });
+
+    renderAssistant();
+    await screen.findByRole("heading", { name: /Family AI Assistant/i });
+
+    const input = screen.getByLabelText(/Ask a question about your family/i);
+    fireEvent.change(input, { target: { value: "We have 20 minutes. What can we do?" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
+
+    expect(await screen.findByText(/Proposed Activity: Who Knows the Group Best/i)).toBeInTheDocument();
+    expect(screen.getByText(/Duration: 20 min/i)).toBeInTheDocument();
+    expect(screen.getByText(/Participants: 6/i)).toBeInTheDocument();
+    expect(screen.getByText(/Write 3 fun questions/i)).toBeInTheDocument();
+    expect(screen.getByText(/No hints from others/i)).toBeInTheDocument();
+    expect(screen.getByText(/Great 20-minute bonding game/i)).toBeInTheDocument();
+    expect(createFamilyActivityMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Edit$/i }));
+    fireEvent.change(screen.getByLabelText(/Edit proposed activity title/i), {
+      target: { value: "Family Trivia Night" },
+    });
+    fireEvent.change(screen.getByLabelText(/Edit proposed activity date/i), {
+      target: { value: "2027-03-01" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Create Activity/i }));
+    await waitFor(() => {
+      expect(createFamilyActivityMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          family_id: "fam-1",
+          title: "Family Trivia Night",
+          activity_date: "2027-03-01",
+        }),
+      );
+    });
+    expect(await screen.findByText(/Created "Family Trivia Night"/i)).toBeInTheDocument();
   });
 });

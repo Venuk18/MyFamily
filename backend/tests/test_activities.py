@@ -201,3 +201,130 @@ def test_ai_proposal_does_not_write_before_confirmation_and_handles_failure() ->
         assert len(fake.db["family_activities"]) == 1
     finally:
         app.dependency_overrides.clear()
+
+
+def test_family_member_can_voluntarily_join_open_activity_and_cannot_join_cancelled() -> None:
+    fake = ActivitiesFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        # Owner creates an activity without inviting user-2 initially
+        res = client.post(
+            "/api/v1/activities",
+            headers=_auth("token-owner"),
+            json={
+                "family_id": "fam-1",
+                "title": "Family Trivia Night",
+                "category": "general",
+                "activity_date": "2027-02-10",
+                "participant_ids": [],
+            },
+        )
+        assert res.status_code == 201
+        act_id = res.json()["id"]
+
+        # Member (user-2) in fam-1 can voluntarily join
+        join_res = client.patch(
+            f"/api/v1/activities/{act_id}/participants/me",
+            headers=_auth("token-member"),
+            json={"rsvp_status": "accepted"},
+        )
+        assert join_res.status_code == 200
+        assert any(
+            p["user_id"] == "user-2" and p["rsvp_status"] == "accepted"
+            for p in join_res.json()["participants"]
+        )
+
+        # Outsider (user-3) in fam-2 cannot join
+        out_res = client.patch(
+            f"/api/v1/activities/{act_id}/participants/me",
+            headers=_auth("token-outsider"),
+            json={"rsvp_status": "accepted"},
+        )
+        assert out_res.status_code == 403
+
+        # Cancel activity and verify member cannot join cancelled activity
+        assert client.post(f"/api/v1/activities/{act_id}/cancel", headers=_auth("token-owner")).status_code == 200
+        cancel_join = client.patch(
+            f"/api/v1/activities/{act_id}/participants/me",
+            headers=_auth("token-member"),
+            json={"rsvp_status": "accepted"},
+        )
+        assert cancel_join.status_code == 400
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_visibility_invite_only_policy_and_post_creation_invitations() -> None:
+    fake = ActivitiesFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        # Owner creates an invite-only activity with no initial invitees
+        res = client.post(
+            "/api/v1/activities",
+            headers=_auth("token-owner"),
+            json={
+                "family_id": "fam-1",
+                "title": "Private Surprise Prep",
+                "category": "celebration",
+                "activity_date": "2027-03-15",
+                "participation_policy": "invite_only",
+                "participant_ids": [],
+            },
+        )
+        assert res.status_code == 201
+        act_id = res.json()["id"]
+        assert res.json()["participation_policy"] == "invite_only"
+
+        # Non-invited family member CAN see it in list and details
+        list_res = client.get("/api/v1/activities?family_id=fam-1", headers=_auth("token-member"))
+        assert list_res.status_code == 200
+        assert any(a["id"] == act_id for a in list_res.json())
+        assert client.get(f"/api/v1/activities/{act_id}", headers=_auth("token-member")).status_code == 200
+
+        # Non-invited member CANNOT join an invite-only activity
+        denied = client.patch(
+            f"/api/v1/activities/{act_id}/participants/me",
+            headers=_auth("token-member"),
+            json={"rsvp_status": "accepted"},
+        )
+        assert denied.status_code == 403
+
+        # Non-creator regular member cannot invite others
+        assert (
+            client.post(
+                f"/api/v1/activities/{act_id}/participants",
+                headers=_auth("token-member"),
+                json={"participant_ids": ["user-2"]},
+            ).status_code
+            == 403
+        )
+
+        # Cross-family invite rejected
+        assert (
+            client.post(
+                f"/api/v1/activities/{act_id}/participants",
+                headers=_auth("token-owner"),
+                json={"participant_ids": ["user-3"]},
+            ).status_code
+            == 400
+        )
+
+        # Owner invites user-2 post-creation (duplicate IDs deduplicated)
+        inv_res = client.post(
+            f"/api/v1/activities/{act_id}/participants",
+            headers=_auth("token-owner"),
+            json={"participant_ids": ["user-2", "user-2"]},
+        )
+        assert inv_res.status_code == 200
+        u2_rows = [p for p in inv_res.json()["participants"] if p["user_id"] == "user-2"]
+        assert len(u2_rows) == 1 and u2_rows[0]["rsvp_status"] == "pending"
+
+        # Now invited user-2 can accept
+        acc_res = client.patch(
+            f"/api/v1/activities/{act_id}/participants/me",
+            headers=_auth("token-member"),
+            json={"rsvp_status": "accepted"},
+        )
+        assert acc_res.status_code == 200
+    finally:
+        app.dependency_overrides.clear()

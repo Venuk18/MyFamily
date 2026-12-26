@@ -99,6 +99,17 @@ class ActivityProposal(BaseModel):
     title: str
     description: str = ""
     category: str = "general"
+    activity_type: str = "general"
+    target_group_type: str = "family"
+    duration_minutes: int | None = None
+    materials: list[str] = Field(default_factory=list)
+    participant_count: int | None = None
+    difficulty: str = "easy"
+    instructions: list[str] = Field(default_factory=list)
+    rules: list[str] = Field(default_factory=list)
+    participation_mode: str = "in_person"
+    reason: str | None = None
+    source_message_ids: list[str] = Field(default_factory=list)
     activity_date: str | None = None
     start_time: str | None = None
     end_time: str | None = None
@@ -108,9 +119,40 @@ class ActivityProposal(BaseModel):
     ready_to_confirm: bool = False
 
 
+class TaskProposal(BaseModel):
+    action: Literal["create", "update"] = "create"
+    task_id: str | None = None
+    title: str
+    description: str = ""
+    assigned_to_id: str | None = None
+    assigned_to_name: str | None = None
+    due_date: str | None = None
+    priority: str = "medium"
+    status: str | None = None
+    activity_id: str | None = None
+    reason: str | None = None
+    workflow_steps: list[str] = Field(default_factory=list)
+    source_message_ids: list[str] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=list)
+    ready_to_confirm: bool = False
+
+
+class AssistantFinding(BaseModel):
+    kind: Literal["decision", "suggestion", "commitment", "unresolved", "deadline", "recommendation"]
+    text: str
+    source_message_ids: list[str] = Field(default_factory=list)
+
+
+class AssistantHistoryTurn(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    reply: str = Field(min_length=1, max_length=4000)
+
+
 class AssistantChatRequest(BaseModel):
     family_id: str = Field(min_length=1, max_length=120)
     question: str = Field(min_length=2, max_length=1000)
+    history: list[AssistantHistoryTurn] = Field(default_factory=list, max_length=12)
+    timezone: str | None = Field(default=None, max_length=80)
 
 
 class AssistantChatResponse(BaseModel):
@@ -121,5 +163,10 @@ class AssistantChatResponse(BaseModel):
     found_in_family_data: bool = True
     source_message_ids: list[str] = Field(default_factory=list)
     sources: list[AssistantSourceReference] = Field(default_factory=list)
+    findings: list[AssistantFinding] = Field(default_factory=list)
     activity_proposal: ActivityProposal | None = None
+    task_proposal: TaskProposal | None = None
+    recommended_tasks: list[TaskProposal] = Field(default_factory=list)
+    suggested_followups: list[str] = Field(default_factory=list)
+    confidence_note: str | None = None
     model_used: str

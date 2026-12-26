@@ -75,7 +75,7 @@ async def assistant_chat(
     # 2. Load family metadata & member names
     fam_res = (
         supabase.table("families")
-        .select("id, name, description")
+        .select("id, name, description, kind")
         .eq("id", payload.family_id)
         .limit(1)
         .execute()
@@ -197,19 +197,45 @@ async def assistant_chat(
     except APIError:
         pass
 
+    # 3c. Load authorized family tasks so assistant can answer task queries & propose updates
+    tasks_lines: list[str] = []
+    valid_task_ids: set[str] = set()
+    try:
+        tasks_res = (
+            supabase.table("family_tasks")
+            .select("id, title, status, priority, due_date, assigned_to")
+            .eq("family_id", payload.family_id)
+            .limit(40)
+            .execute()
+        )
+        for t in tasks_res.data or []:
+            valid_task_ids.add(t["id"])
+            assignee_name = profiles_by_id.get(t["assigned_to"], "Unassigned") if t.get("assigned_to") else "Unassigned"
+            tasks_lines.append(
+                f"- [task_id: {t['id']}] {t['title']} (status={t['status']}, priority={t['priority']}, "
+                f"due={t.get('due_date') or 'none'}, assigned_to={assignee_name})"
+            )
+    except APIError:
+        pass
+
     member_directory = [{"id": uid, "name": name} for uid, name in profiles_by_id.items()]
 
     try:
-        reply, found, valid_source_ids, proposal, model_used = await answer_family_question(
+        ans = await answer_family_question(
             family_id=payload.family_id,
             family_name=family_row["name"],
             family_description=family_row.get("description") or "",
+            family_kind=family_row.get("kind") or "family",
             member_names=list(profiles_by_id.values()),
             member_directory=member_directory,
             activities_summary="\n".join(activities_lines),
+            tasks_summary="\n".join(tasks_lines),
+            valid_task_ids=valid_task_ids,
             user_name=current_user.full_name or current_user.email,
             question=payload.question,
             messages=authorized_messages,
+            history=payload.history,
+            timezone_name=payload.timezone,
         )
     except SarvamConfigError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
@@ -220,16 +246,21 @@ async def assistant_chat(
     except SarvamAPIError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    sources = [source_lookup[mid] for mid in valid_source_ids if mid in source_lookup]
+    sources = [source_lookup[mid] for mid in ans.source_message_ids if mid in source_lookup]
 
     return AssistantChatResponse(
         family_id=payload.family_id,
         family_name=family_row["name"],
         question=payload.question,
-        reply=reply,
-        found_in_family_data=found,
-        source_message_ids=valid_source_ids,
+        reply=ans.reply,
+        found_in_family_data=ans.found_in_family_data,
+        source_message_ids=ans.source_message_ids,
         sources=sources,
-        activity_proposal=proposal,
-        model_used=model_used,
+        findings=ans.findings,
+        activity_proposal=ans.activity_proposal,
+        task_proposal=ans.task_proposal,
+        recommended_tasks=ans.recommended_tasks,
+        suggested_followups=ans.suggested_followups,
+        confidence_note=ans.confidence_note,
+        model_used=ans.model_used,
     )

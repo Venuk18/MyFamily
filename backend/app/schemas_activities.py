@@ -15,6 +15,7 @@ ActivityCategory = Literal[
 ]
 ActivityStatus = Literal["proposed", "confirmed", "cancelled", "completed"]
 RsvpStatus = Literal["pending", "accepted", "declined"]
+ParticipationPolicy = Literal["open", "invite_only"]
 
 
 class ActivityParticipantResponse(BaseModel):
@@ -24,6 +25,14 @@ class ActivityParticipantResponse(BaseModel):
     avatar_url: str | None = None
     rsvp_status: RsvpStatus
     responded_at: str | None = None
+
+
+class RelatedTaskSummary(BaseModel):
+    id: str
+    title: str
+    status: str
+    priority: str
+    due_date: str | None = None
 
 
 class ActivityResponse(BaseModel):
@@ -37,10 +46,12 @@ class ActivityResponse(BaseModel):
     end_time: str | None = None
     location: str | None = None
     status: ActivityStatus = "proposed"
+    participation_policy: ParticipationPolicy = "open"
     created_by: str
     created_at: str | None = None
     updated_at: str | None = None
     participants: list[ActivityParticipantResponse] = Field(default_factory=list)
+    related_tasks: list[RelatedTaskSummary] = Field(default_factory=list)
 
 
 def _validate_iso_date(val: str) -> str:
@@ -65,13 +76,14 @@ def _validate_iso_time(val: str | None) -> str | None:
 class ActivityCreateRequest(BaseModel):
     family_id: str = Field(min_length=1, max_length=120)
     title: str = Field(min_length=1, max_length=120)
-    description: str = Field(default="", max_length=1000)
+    description: str = Field(default="", max_length=4000)
     category: ActivityCategory = "general"
     activity_date: str
     start_time: str | None = None
     end_time: str | None = None
     location: str | None = Field(default=None, max_length=200)
     status: Literal["proposed", "confirmed"] = "proposed"
+    participation_policy: ParticipationPolicy = "open"
     participant_ids: list[str] = Field(default_factory=list)
     idempotency_key: str | None = Field(default=None, max_length=120)
 
@@ -95,13 +107,14 @@ class ActivityCreateRequest(BaseModel):
 
 class ActivityUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=120)
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=4000)
     category: ActivityCategory | None = None
     activity_date: str | None = None
     start_time: str | None = None
     end_time: str | None = None
     location: str | None = Field(default=None, max_length=200)
     status: ActivityStatus | None = None
+    participation_policy: ParticipationPolicy | None = None
 
     @field_validator("activity_date")
     @classmethod

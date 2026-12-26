@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,22 +7,32 @@ import {
   Clock3,
   Loader2,
   MapPin,
+  Play,
   Plus,
+  Search,
+  Sparkles,
   UsersRound,
   X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
+  DISCOVERY_CATEGORIES,
+  matchesDiscoveryCategory,
+  parseActivityDescription,
+} from "../features/activities/activityMetadata";
+import type { DiscoveryCategory } from "../features/activities/activityMetadata";
+import {
   cancelFamilyActivity,
   createFamilyActivity,
+  inviteActivityParticipants,
   listFamilies,
   listFamilyActivities,
   listFamilyMembers,
   respondToActivityInvitation,
   updateFamilyActivity,
 } from "../lib/api";
-import type { ActivityCategory, ActivityRecord } from "../lib/api";
+import type { ActivityCategory, ActivityRecord, ParticipationPolicy } from "../lib/api";
 import { supabase } from "../lib/supabase";
 import { useUiStore } from "../uiStore";
 
@@ -34,7 +44,7 @@ const CATEGORIES: { value: ActivityCategory; label: string }[] = [
   { value: "celebration", label: "Celebration" },
   { value: "meeting", label: "Family Meeting" },
   { value: "picnic", label: "Picnic" },
-  { value: "general", label: "General" },
+  { value: "general", label: "Quick Game / General" },
 ];
 
 export function ActivitiesPage() {
@@ -45,9 +55,16 @@ export function ActivitiesPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<ActivityRecord | null>(null);
+  const [inviteModalActivity, setInviteModalActivity] = useState<ActivityRecord | null>(null);
+  const [inviteSelectionIds, setInviteSelectionIds] = useState<string[]>([]);
+  const [lastCreatedActivity, setLastCreatedActivity] = useState<ActivityRecord | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [discoveryFilter, setDiscoveryFilter] = useState<DiscoveryCategory>("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Create form state
+  const [timingMode, setTimingMode] = useState<"later" | "now">("later");
+  const [participationPolicy, setParticipationPolicy] = useState<ParticipationPolicy>("open");
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<ActivityCategory>("dinner");
   const [activityDate, setActivityDate] = useState("");
@@ -118,22 +135,28 @@ export function ActivitiesPage() {
   }, [familyId, queryClient]);
 
   const createMutation = useMutation({
-    mutationFn: () =>
-      createFamilyActivity({
+    mutationFn: () => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const effectiveDate = timingMode === "now" ? activityDate || todayIso : activityDate;
+      return createFamilyActivity({
         family_id: familyId!,
         title: title.trim(),
         category,
-        activity_date: activityDate,
+        activity_date: effectiveDate,
         start_time: startTime || null,
         end_time: endTime || null,
         location: location.trim() || null,
         description: description.trim(),
-        status: "proposed",
+        status: timingMode === "now" ? "confirmed" : "proposed",
+        participation_policy: participationPolicy,
         participant_ids: selectedParticipantIds,
         idempotency_key: formKey,
-      }),
-    onSuccess: async () => {
+      });
+    },
+    onSuccess: async (created) => {
       setShowCreate(false);
+      setTimingMode("later");
+      setParticipationPolicy("open");
       setTitle("");
       setActivityDate("");
       setStartTime("");
@@ -142,7 +165,8 @@ export function ActivitiesPage() {
       setDescription("");
       setSelectedParticipantIds([]);
       setFormKey(`act-${Date.now()}`);
-      setFeedback({ type: "success", text: "Activity created and invitations sent." });
+      setLastCreatedActivity(created);
+      setFeedback({ type: "success", text: `Activity "${created.title}" created.` });
       await queryClient.invalidateQueries({ queryKey: ["family-activities", familyId] });
     },
     onError: (err) => {
@@ -156,9 +180,12 @@ export function ActivitiesPage() {
   const rsvpMutation = useMutation({
     mutationFn: ({ activityId, rsvp }: { activityId: string; rsvp: "accepted" | "declined" }) =>
       respondToActivityInvitation(activityId, rsvp),
-    onSuccess: async (updated) => {
+    onSuccess: async (updated, vars) => {
       setSelectedActivity((curr) => (curr?.id === updated.id ? updated : curr));
-      setFeedback({ type: "success", text: "Your response has been saved." });
+      setFeedback({
+        type: "success",
+        text: vars.rsvp === "accepted" ? "You joined the activity!" : "Your response has been saved.",
+      });
       await queryClient.invalidateQueries({ queryKey: ["family-activities", familyId] });
     },
     onError: (err) => {
@@ -187,10 +214,44 @@ export function ActivitiesPage() {
     },
   });
 
+  const inviteMutation = useMutation({
+    mutationFn: ({ activityId, ids }: { activityId: string; ids: string[] }) =>
+      inviteActivityParticipants(activityId, ids),
+    onSuccess: async (updated) => {
+      setInviteModalActivity(null);
+      setInviteSelectionIds([]);
+      setSelectedActivity((curr) => (curr?.id === updated.id ? updated : curr));
+      setFeedback({ type: "success", text: "Invitations sent." });
+      await queryClient.invalidateQueries({ queryKey: ["family-activities", familyId] });
+    },
+    onError: (err) => {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not send invitations.",
+      });
+    },
+  });
+
+  function openInviteModal(act: ActivityRecord) {
+    setInviteSelectionIds([]);
+    setInviteModalActivity(act);
+  }
+
+  function applyTimingMode(mode: "now" | "later") {
+    setTimingMode(mode);
+    if (mode === "now") {
+      const now = new Date();
+      setActivityDate(now.toISOString().slice(0, 10));
+      setStartTime(now.toTimeString().slice(0, 5));
+    }
+  }
+
   function handleCreateSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFeedback(null);
-    if (!title.trim() || !activityDate) {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const resolvedDate = timingMode === "now" ? activityDate || todayIso : activityDate;
+    if (!title.trim() || !resolvedDate) {
       setFeedback({ type: "error", text: "Please provide both an activity title and date." });
       return;
     }
@@ -203,10 +264,26 @@ export function ActivitiesPage() {
     );
   }
 
+  const activities = activitiesQuery.data ?? [];
+  const members = membersQuery.data ?? [];
+  const otherMemberIds = useMemo(
+    () => members.filter((m) => m.user_id !== user?.id).map((m) => m.user_id),
+    [members, user?.id],
+  );
+
+  const filteredActivities = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activities.filter((act) => {
+      if (!matchesDiscoveryCategory(act, discoveryFilter)) return false;
+      if (!q) return true;
+      return `${act.title} ${act.description} ${act.category} ${act.location ?? ""}`.toLowerCase().includes(q);
+    });
+  }, [activities, discoveryFilter, searchQuery]);
+
   if (familiesQuery.isPending) {
     return (
       <div className="status-banner status-info">
-        <Loader2 size={16} className="spin" /> Loading families...
+        <Loader2 size={16} className="spin" aria-hidden="true" /> Loading families...
       </div>
     );
   }
@@ -214,7 +291,7 @@ export function ActivitiesPage() {
   if (!selectedFamily) {
     return (
       <div className="future-page">
-        <div className="future-icon"><UsersRound size={25} /></div>
+        <div className="future-icon"><UsersRound size={25} aria-hidden="true" /></div>
         <span className="eyebrow"><span className="eyebrow-line" /> NO FAMILY YET</span>
         <h1>Join or create a family first</h1>
         <p>Create or join a family space to plan gatherings and send invitations.</p>
@@ -226,7 +303,6 @@ export function ActivitiesPage() {
     );
   }
 
-  const activities = activitiesQuery.data ?? [];
   const todayIso = new Date().toISOString().slice(0, 10);
 
   const myPendingInvitations = activities.filter(
@@ -235,26 +311,30 @@ export function ActivitiesPage() {
       act.participants.some((p) => p.user_id === user?.id && p.rsvp_status === "pending"),
   );
 
-  const upcomingActivities = activities.filter(
+  const upcomingActivities = filteredActivities.filter(
     (act) =>
       (act.status === "proposed" || act.status === "confirmed") && act.activity_date >= todayIso,
   );
 
-  const pastOrCancelled = activities.filter(
+  const pastOrCancelled = filteredActivities.filter(
     (act) =>
       act.status === "completed" || act.status === "cancelled" || act.activity_date < todayIso,
   );
 
-  const members = membersQuery.data ?? [];
+  const parsedSelected = selectedActivity ? parseActivityDescription(selectedActivity.description) : null;
+  const mySelectedRsvp = selectedActivity?.participants.find((p) => p.user_id === user?.id)?.rsvp_status;
+  const joinedParticipants = selectedActivity?.participants.filter((p) => p.rsvp_status === "accepted") ?? [];
+  const pendingParticipants = selectedActivity?.participants.filter((p) => p.rsvp_status === "pending") ?? [];
+  const declinedParticipants = selectedActivity?.participants.filter((p) => p.rsvp_status === "declined") ?? [];
 
   return (
     <div className="activities-page">
       <div className="welcome-row">
         <div>
-          <div className="eyebrow"><span className="eyebrow-line" /> FAMILY CALENDAR &amp; RSVPS</div>
+          <div className="eyebrow"><span className="eyebrow-line" /> DISCOVER · PLAY · CONNECT</div>
           <h1>Family Activities</h1>
           <p className="welcome-subtitle">
-            Plan gatherings, track RSVPs, and coordinate with {selectedFamily.name}.
+            Discover games, bonding challenges, and gatherings with {selectedFamily.name}.
           </p>
         </div>
         <div className="form-actions">
@@ -271,24 +351,64 @@ export function ActivitiesPage() {
               </option>
             ))}
           </select>
+          <Link to="/assistant" className="button button-outline">
+            <Sparkles size={15} aria-hidden="true" /> Ask AI for Ideas
+          </Link>
           <button type="button" className="button button-dark" onClick={() => setShowCreate(true)}>
-            <Plus size={16} /> Create Activity
+            <Plus size={16} aria-hidden="true" /> Create Activity
           </button>
         </div>
       </div>
+
+      <section className="panel activity-discovery-bar" aria-label="Discover activities">
+        <div className="discovery-chips" role="tablist" aria-label="Activity categories">
+          {DISCOVERY_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={discoveryFilter === cat.id}
+              className={`question-chip ${discoveryFilter === cat.id ? "discovery-chip-active" : ""}`}
+              onClick={() => setDiscoveryFilter(cat.id)}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+        <div className="discovery-search-wrap">
+          <Search size={14} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search activities"
+            placeholder="Search games, challenges, or gatherings..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+      </section>
 
       {feedback && (
         <div
           className={`status-banner ${feedback.type === "success" ? "status-success" : "status-error"}`}
           role={feedback.type === "error" ? "alert" : "status"}
         >
-          {feedback.text}
+          <span>{feedback.text}</span>
+          {feedback.type === "success" && lastCreatedActivity && lastCreatedActivity.status !== "cancelled" && (
+            <button
+              type="button"
+              className="button button-outline"
+              style={{ marginLeft: "auto", padding: "4px 10px", minHeight: 28, fontSize: 12 }}
+              onClick={() => openInviteModal(lastCreatedActivity)}
+            >
+              <UsersRound size={13} aria-hidden="true" /> Invite Members
+            </button>
+          )}
         </div>
       )}
 
       {activitiesQuery.isPending ? (
         <div className="status-banner status-info">
-          <Loader2 size={15} className="spin" /> Loading activities...
+          <Loader2 size={15} className="spin" aria-hidden="true" /> Loading activities...
         </div>
       ) : activitiesQuery.isError ? (
         <div className="status-banner status-error" role="alert">
@@ -304,36 +424,42 @@ export function ActivitiesPage() {
                 <div><h3>My Invitations ({myPendingInvitations.length})</h3></div>
               </div>
               <div className="member-cards">
-                {myPendingInvitations.map((act) => (
-                  <div key={act.id} className="member-card-row">
-                    <div className="member-card-copy">
-                      <strong>{act.title}</strong>
-                      <span>
-                        {act.activity_date}
-                        {act.start_time ? ` · ${act.start_time}` : ""}
-                        {act.location ? ` · ${act.location}` : ""}
-                      </span>
+                {myPendingInvitations.map((act) => {
+                  const parsedInv = parseActivityDescription(act.description);
+                  return (
+                    <div key={act.id} className="member-card-row">
+                      <div className="member-card-copy">
+                        <strong>{act.title}</strong>
+                        {parsedInv.summary && (
+                          <span>{parsedInv.summary.slice(0, 90)}{parsedInv.summary.length > 90 ? "…" : ""}</span>
+                        )}
+                        <span>
+                          {act.activity_date}
+                          {act.start_time ? ` · ${act.start_time}` : ""}
+                          {act.location ? ` · ${act.location}` : parsedInv.mode ? ` · ${parsedInv.mode}` : ""}
+                        </span>
+                      </div>
+                      <div className="form-actions">
+                        <button
+                          type="button"
+                          className="button button-dark"
+                          disabled={rsvpMutation.isPending}
+                          onClick={() => rsvpMutation.mutate({ activityId: act.id, rsvp: "accepted" })}
+                        >
+                          <Check size={14} aria-hidden="true" /> Accept
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-outline"
+                          disabled={rsvpMutation.isPending}
+                          onClick={() => rsvpMutation.mutate({ activityId: act.id, rsvp: "declined" })}
+                        >
+                          <X size={14} aria-hidden="true" /> Decline
+                        </button>
+                      </div>
                     </div>
-                    <div className="form-actions">
-                      <button
-                        type="button"
-                        className="button button-dark"
-                        disabled={rsvpMutation.isPending}
-                        onClick={() => rsvpMutation.mutate({ activityId: act.id, rsvp: "accepted" })}
-                      >
-                        <Check size={14} /> Accept
-                      </button>
-                      <button
-                        type="button"
-                        className="button button-outline"
-                        disabled={rsvpMutation.isPending}
-                        onClick={() => rsvpMutation.mutate({ activityId: act.id, rsvp: "declined" })}
-                      >
-                        <X size={14} /> Decline
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
@@ -344,7 +470,8 @@ export function ActivitiesPage() {
             </div>
             {upcomingActivities.length === 0 ? (
               <p className="muted-copy" style={{ marginTop: 12 }}>
-                No upcoming activities yet. Create one manually or ask the Family AI Assistant!
+                No matching upcoming activities yet. Create one, start a quick game now, or{" "}
+                <Link to="/assistant" className="text-link">ask the Family AI Assistant</Link> for ideas!
               </p>
             ) : (
               <div className="activities-grid">
@@ -352,7 +479,16 @@ export function ActivitiesPage() {
                   <ActivityCard
                     key={act.id}
                     activity={act}
+                    currentUserId={user?.id}
+                    canManage={
+                      act.created_by === user?.id ||
+                      selectedFamily.role === "owner" ||
+                      selectedFamily.role === "admin"
+                    }
                     onOpen={() => setSelectedActivity(act)}
+                    onJoin={() => rsvpMutation.mutate({ activityId: act.id, rsvp: "accepted" })}
+                    onInvite={() => openInviteModal(act)}
+                    isRsvpPending={rsvpMutation.isPending}
                   />
                 ))}
               </div>
@@ -369,7 +505,16 @@ export function ActivitiesPage() {
                   <ActivityCard
                     key={act.id}
                     activity={act}
+                    currentUserId={user?.id}
+                    canManage={
+                      act.created_by === user?.id ||
+                      selectedFamily.role === "owner" ||
+                      selectedFamily.role === "admin"
+                    }
                     onOpen={() => setSelectedActivity(act)}
+                    onJoin={() => rsvpMutation.mutate({ activityId: act.id, rsvp: "accepted" })}
+                    onInvite={() => openInviteModal(act)}
+                    isRsvpPending={rsvpMutation.isPending}
                   />
                 ))}
               </div>
@@ -380,20 +525,37 @@ export function ActivitiesPage() {
 
       {showCreate && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Create activity">
-          <div className="panel modal-card" style={{ width: "min(500px, 100%)" }}>
+          <div className="panel modal-card" style={{ width: "min(520px, 100%)" }}>
             <div className="panel-heading">
               <div><h3>Create Family Activity</h3></div>
-              <button type="button" className="icon-button" onClick={() => setShowCreate(false)}>
-                <X size={16} />
+              <button type="button" className="icon-button" aria-label="Close" onClick={() => setShowCreate(false)}>
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
             <form className="auth-form" style={{ marginTop: 12 }} onSubmit={handleCreateSubmit}>
+              <div className="timing-toggle" role="group" aria-label="Activity timing">
+                <button
+                  type="button"
+                  className={`button ${timingMode === "now" ? "button-dark" : "button-outline"}`}
+                  onClick={() => applyTimingMode("now")}
+                >
+                  <Play size={13} aria-hidden="true" /> Start Now
+                </button>
+                <button
+                  type="button"
+                  className={`button ${timingMode === "later" ? "button-dark" : "button-outline"}`}
+                  onClick={() => applyTimingMode("later")}
+                >
+                  <CalendarDays size={13} aria-hidden="true" /> Schedule for Later
+                </button>
+              </div>
+
               <label className="field">
                 <span>Title</span>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Sunday Family Dinner"
+                  placeholder="e.g. Sunday Family Dinner or 15-Min Trivia"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                 />
@@ -437,24 +599,62 @@ export function ActivitiesPage() {
                 <span>Location (optional)</span>
                 <input
                   type="text"
-                  placeholder="e.g. At home"
+                  placeholder="e.g. At home or Remote video call"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                 />
               </label>
 
               <label className="field">
-                <span>Description (optional)</span>
+                <span>Description / Instructions (optional)</span>
                 <input
                   type="text"
-                  placeholder="Notes or agenda"
+                  placeholder="Notes, agenda, or game instructions"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
               </label>
 
               <div className="field">
-                <span>Invite family members</span>
+                <span>Who can join?</span>
+                <div className="timing-toggle" role="group" aria-label="Participation setting">
+                  <button
+                    type="button"
+                    className={`button ${participationPolicy === "open" ? "button-dark" : "button-outline"}`}
+                    onClick={() => setParticipationPolicy("open")}
+                  >
+                    Open to all group members
+                  </button>
+                  <button
+                    type="button"
+                    className={`button ${participationPolicy === "invite_only" ? "button-dark" : "button-outline"}`}
+                    onClick={() => setParticipationPolicy("invite_only")}
+                  >
+                    Invitation only
+                  </button>
+                </div>
+              </div>
+
+              <div className="field">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span>Invite group members</span>
+                  {otherMemberIds.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-link"
+                      style={{ background: "none", border: 0, cursor: "pointer", fontSize: 12 }}
+                      onClick={() =>
+                        setSelectedParticipantIds(
+                          selectedParticipantIds.length === otherMemberIds.length ? [] : otherMemberIds,
+                        )
+                      }
+                    >
+                      {selectedParticipantIds.length === otherMemberIds.length
+                        ? "Clear all"
+                        : "Invite all group members"}
+                    </button>
+                  )}
+                </div>
                 <div className="participant-checklist">
                   {members
                     .filter((m) => m.user_id !== user?.id)
@@ -472,7 +672,11 @@ export function ActivitiesPage() {
               </div>
 
               <button type="submit" className="button button-dark" disabled={createMutation.isPending}>
-                {createMutation.isPending ? <Loader2 size={15} className="spin" /> : <CalendarDays size={15} />}
+                {createMutation.isPending ? (
+                  <Loader2 size={15} className="spin" aria-hidden="true" />
+                ) : (
+                  <CalendarDays size={15} aria-hidden="true" />
+                )}
                 {createMutation.isPending ? "Creating..." : "Create Activity"}
               </button>
             </form>
@@ -480,49 +684,192 @@ export function ActivitiesPage() {
         </div>
       )}
 
-      {selectedActivity && (
+      {selectedActivity && parsedSelected && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Activity details">
-          <div className="panel modal-card" style={{ width: "min(500px, 100%)" }}>
+          <div className="panel modal-card" style={{ width: "min(560px, 100%)", maxHeight: "88vh", overflowY: "auto" }}>
             <div className="panel-heading">
               <div>
                 <h3>{selectedActivity.title}</h3>
               </div>
-              <button type="button" className="icon-button" onClick={() => setSelectedActivity(null)}>
-                <X size={16} />
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close details"
+                onClick={() => setSelectedActivity(null)}
+              >
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
             <div className="activity-detail-body">
-              <span className={`role-badge role-${selectedActivity.status === "confirmed" ? "admin" : "owner"}`}>
-                {selectedActivity.status} · {selectedActivity.category}
-              </span>
-              {selectedActivity.description && <p>{selectedActivity.description}</p>}
               <div className="activity-meta-list">
-                <span><CalendarDays size={14} /> {selectedActivity.activity_date}</span>
-                {selectedActivity.start_time && (
-                  <span><Clock3 size={14} /> {selectedActivity.start_time}{selectedActivity.end_time ? ` – ${selectedActivity.end_time}` : ""}</span>
+                <span className={`role-badge role-${selectedActivity.status === "confirmed" ? "admin" : "owner"}`}>
+                  {selectedActivity.status} · {selectedActivity.category}
+                </span>
+                <span className="role-badge role-member">
+                  {(selectedActivity.participation_policy ?? "open") === "invite_only"
+                    ? "Invitation only"
+                    : "Open to all"}
+                </span>
+                {parsedSelected.duration && <span className="role-badge role-member">{parsedSelected.duration}</span>}
+                {parsedSelected.difficulty && <span className="role-badge role-member">{parsedSelected.difficulty}</span>}
+                {parsedSelected.mode && <span className="role-badge role-member">{parsedSelected.mode}</span>}
+                {parsedSelected.participantTarget && (
+                  <span className="role-badge role-member">{parsedSelected.participantTarget} players</span>
                 )}
-                {selectedActivity.location && <span><MapPin size={14} /> {selectedActivity.location}</span>}
               </div>
 
-              <h4>Participants ({selectedActivity.participants.length})</h4>
-              <div className="member-cards">
-                {selectedActivity.participants.map((p) => (
-                  <div key={p.user_id} className="member-card-row">
-                    <div className="member-card-copy">
-                      <strong>{p.full_name}</strong>
-                    </div>
-                    <span className={`role-badge role-${p.rsvp_status === "accepted" ? "admin" : "member"}`}>
-                      {p.rsvp_status}
-                    </span>
-                  </div>
-                ))}
+              {parsedSelected.summary && <p style={{ whiteSpace: "pre-wrap" }}>{parsedSelected.summary}</p>}
+
+              <div className="activity-meta-list">
+                <span><CalendarDays size={14} aria-hidden="true" /> {selectedActivity.activity_date}</span>
+                {selectedActivity.start_time && (
+                  <span><Clock3 size={14} aria-hidden="true" /> {selectedActivity.start_time}{selectedActivity.end_time ? ` – ${selectedActivity.end_time}` : ""}</span>
+                )}
+                {selectedActivity.location && <span><MapPin size={14} aria-hidden="true" /> {selectedActivity.location}</span>}
               </div>
+
+              {parsedSelected.materials.length > 0 && (
+                <div>
+                  <h4>Materials Required</h4>
+                  <p className="muted-copy">{parsedSelected.materials.join(", ")}</p>
+                </div>
+              )}
+
+              {parsedSelected.instructions.length > 0 && (
+                <div>
+                  <h4>Instructions</h4>
+                  <ol className="proposal-workflow">
+                    {parsedSelected.instructions.map((step, i) => (
+                      <li key={i}>{step}</li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+
+              {parsedSelected.rules.length > 0 && (
+                <div>
+                  <h4>Rules</h4>
+                  <ul className="proposal-workflow">
+                    {parsedSelected.rules.map((rule, i) => (
+                      <li key={i}>{rule}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {parsedSelected.reason && (
+                <p className="muted-copy">
+                  <strong>Why this suits your group:</strong> {parsedSelected.reason}
+                </p>
+              )}
+
+              {selectedActivity.status !== "cancelled" && (() => {
+                const isInviteOnly = (selectedActivity.participation_policy ?? "open") === "invite_only";
+                const isInvited = mySelectedRsvp !== undefined;
+                if (isInviteOnly && !isInvited) {
+                  return (
+                    <p className="muted-copy" style={{ marginTop: 4 }}>
+                      This activity is invitation-only. Ask the creator or an admin to invite you.
+                    </p>
+                  );
+                }
+                return (
+                  <div className="form-actions">
+                    {mySelectedRsvp !== "accepted" && (
+                      <button
+                        type="button"
+                        className="button button-dark"
+                        disabled={rsvpMutation.isPending}
+                        onClick={() => rsvpMutation.mutate({ activityId: selectedActivity.id, rsvp: "accepted" })}
+                      >
+                        <Check size={14} aria-hidden="true" /> Join Activity
+                      </button>
+                    )}
+                    {mySelectedRsvp !== "declined" && (
+                      <button
+                        type="button"
+                        className="button button-outline"
+                        disabled={rsvpMutation.isPending}
+                        onClick={() => rsvpMutation.mutate({ activityId: selectedActivity.id, rsvp: "declined" })}
+                      >
+                        <X size={14} aria-hidden="true" /> {mySelectedRsvp === "accepted" ? "Leave Activity" : "Decline"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <h4>Participating Members ({joinedParticipants.length})</h4>
+              {joinedParticipants.length === 0 ? (
+                <p className="muted-copy">No members have joined yet.</p>
+              ) : (
+                <div className="member-cards">
+                  {joinedParticipants.map((p) => (
+                    <div key={p.user_id} className="member-card-row">
+                      <div className="member-card-copy"><strong>{p.full_name}</strong></div>
+                      <span className="role-badge role-admin">joined</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {pendingParticipants.length > 0 && (
+                <>
+                  <h4>Pending Invitations ({pendingParticipants.length})</h4>
+                  <div className="member-cards">
+                    {pendingParticipants.map((p) => (
+                      <div key={p.user_id} className="member-card-row">
+                        <div className="member-card-copy"><strong>{p.full_name}</strong></div>
+                        <span className="role-badge role-member">pending</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {declinedParticipants.length > 0 && (
+                <>
+                  <h4>Declined ({declinedParticipants.length})</h4>
+                  <div className="member-cards">
+                    {declinedParticipants.map((p) => (
+                      <div key={p.user_id} className="member-card-row">
+                        <div className="member-card-copy"><strong>{p.full_name}</strong></div>
+                        <span className="role-badge role-member">declined</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {selectedActivity.related_tasks && selectedActivity.related_tasks.length > 0 && (
+                <>
+                  <h4>Related Tasks ({selectedActivity.related_tasks.length})</h4>
+                  <div className="member-cards">
+                    {selectedActivity.related_tasks.map((rt) => (
+                      <div key={rt.id} className="member-card-row">
+                        <div className="member-card-copy">
+                          <strong>{rt.title}</strong>
+                          <span>{rt.due_date ? `Due: ${rt.due_date}` : "No due date"}</span>
+                        </div>
+                        <span className="role-badge role-member">{rt.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
 
               {(selectedActivity.created_by === user?.id ||
                 selectedFamily.role === "owner" ||
                 selectedFamily.role === "admin") &&
                 selectedActivity.status !== "cancelled" && (
                   <div className="form-actions" style={{ marginTop: 14 }}>
+                    <button
+                      type="button"
+                      className="button button-outline"
+                      onClick={() => openInviteModal(selectedActivity)}
+                    >
+                      <UsersRound size={14} aria-hidden="true" /> Invite Members
+                    </button>
                     {selectedActivity.status === "proposed" && (
                       <button
                         type="button"
@@ -547,29 +894,194 @@ export function ActivitiesPage() {
           </div>
         </div>
       )}
+
+      {inviteModalActivity && (() => {
+        const invitedMap = new Map(inviteModalActivity.participants.map((p) => [p.user_id, p]));
+        const uninvitedMembers = members.filter((m) => !invitedMap.has(m.user_id));
+        return (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Invite members">
+            <div className="panel modal-card" style={{ width: "min(480px, 100%)", maxHeight: "86vh", overflowY: "auto" }}>
+              <div className="panel-heading">
+                <div><h3>Invite Members · {inviteModalActivity.title}</h3></div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close invite modal"
+                  onClick={() => setInviteModalActivity(null)}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="activity-detail-body" style={{ marginTop: 12 }}>
+                {inviteModalActivity.participants.length > 0 && (
+                  <div>
+                    <h4>Already Invited ({inviteModalActivity.participants.length})</h4>
+                    <div className="member-cards">
+                      {inviteModalActivity.participants.map((p) => (
+                        <div key={p.user_id} className="member-card-row">
+                          <div className="member-card-copy"><strong>{p.full_name}</strong></div>
+                          <span className={`role-badge role-${p.rsvp_status === "accepted" ? "admin" : "member"}`}>
+                            {p.rsvp_status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="field">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span>Select members to invite ({uninvitedMembers.length} available)</span>
+                    {uninvitedMembers.length > 0 && (
+                      <button
+                        type="button"
+                        className="text-link"
+                        style={{ background: "none", border: 0, cursor: "pointer", fontSize: 12 }}
+                        onClick={() =>
+                          setInviteSelectionIds(
+                            inviteSelectionIds.length === uninvitedMembers.length
+                              ? []
+                              : uninvitedMembers.map((m) => m.user_id),
+                          )
+                        }
+                      >
+                        {inviteSelectionIds.length === uninvitedMembers.length
+                          ? "Clear selection"
+                          : "Select all"}
+                      </button>
+                    )}
+                  </div>
+                  {uninvitedMembers.length === 0 ? (
+                    <p className="muted-copy">All group members have already been invited.</p>
+                  ) : (
+                    <div className="participant-checklist">
+                      {uninvitedMembers.map((m) => (
+                        <label key={m.user_id} className="participant-check-item">
+                          <input
+                            type="checkbox"
+                            checked={inviteSelectionIds.includes(m.user_id)}
+                            onChange={() =>
+                              setInviteSelectionIds((prev) =>
+                                prev.includes(m.user_id)
+                                  ? prev.filter((id) => id !== m.user_id)
+                                  : [...prev, m.user_id],
+                              )
+                            }
+                          />
+                          <span>{m.full_name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {uninvitedMembers.length > 0 && (
+                  <button
+                    type="button"
+                    className="button button-dark"
+                    disabled={inviteSelectionIds.length === 0 || inviteMutation.isPending}
+                    onClick={() =>
+                      inviteMutation.mutate({
+                        activityId: inviteModalActivity.id,
+                        ids: inviteSelectionIds,
+                      })
+                    }
+                  >
+                    {inviteMutation.isPending ? (
+                      <Loader2 size={14} className="spin" aria-hidden="true" />
+                    ) : (
+                      <UsersRound size={14} aria-hidden="true" />
+                    )}
+                    Send Invitations ({inviteSelectionIds.length})
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
 
-function ActivityCard({ activity, onOpen }: { activity: ActivityRecord; onOpen: () => void }) {
+function ActivityCard({
+  activity,
+  currentUserId,
+  canManage,
+  onOpen,
+  onJoin,
+  onInvite,
+  isRsvpPending,
+}: {
+  activity: ActivityRecord;
+  currentUserId?: string;
+  canManage: boolean;
+  onOpen: () => void;
+  onJoin: () => void;
+  onInvite: () => void;
+  isRsvpPending: boolean;
+}) {
   const acceptedCount = activity.participants.filter((p) => p.rsvp_status === "accepted").length;
+  const pendingCount = activity.participants.filter((p) => p.rsvp_status === "pending").length;
+  const myStatus = activity.participants.find((p) => p.user_id === currentUserId)?.rsvp_status;
+  const isInviteOnly = (activity.participation_policy ?? "open") === "invite_only";
+  const canJoin = activity.status !== "cancelled" && myStatus !== "accepted" && (!isInviteOnly || myStatus !== undefined);
+  const parsed = parseActivityDescription(activity.description);
+
   return (
-    <button type="button" className="activity-card-btn" onClick={onOpen}>
-      <div className="activity-card-top">
-        <span className={`role-badge role-${activity.status === "confirmed" ? "admin" : "owner"}`}>
-          {activity.status}
+    <div className="activity-card-btn" style={{ cursor: "default" }}>
+      <button type="button" className="activity-card-hit" onClick={onOpen}>
+        <div className="activity-card-top">
+          <span className={`role-badge role-${activity.status === "confirmed" ? "admin" : "owner"}`}>
+            {activity.status}
+          </span>
+          <small>{isInviteOnly ? "Invite-only" : activity.category}</small>
+        </div>
+        <strong>{activity.title}</strong>
+        {parsed.summary && (
+          <span className="activity-card-summary">
+            {parsed.summary.slice(0, 95)}
+            {parsed.summary.length > 95 ? "…" : ""}
+          </span>
+        )}
+        <div className="activity-meta-list">
+          <span><CalendarDays size={13} aria-hidden="true" /> {activity.activity_date}</span>
+          {activity.start_time && <span><Clock3 size={13} aria-hidden="true" /> {activity.start_time}</span>}
+          {parsed.duration && <span>{parsed.duration}</span>}
+          {parsed.mode && <span>{parsed.mode}</span>}
+          {activity.location && <span><MapPin size={13} aria-hidden="true" /> {activity.location}</span>}
+        </div>
+      </button>
+      <div className="activity-card-footer">
+        <span className="activity-rsvp-foot">
+          {acceptedCount} joined{pendingCount > 0 ? ` · ${pendingCount} pending` : ""}
         </span>
-        <small>{activity.category}</small>
+        <div className="form-actions" style={{ gap: 6 }}>
+          {canManage && activity.status !== "cancelled" && (
+            <button
+              type="button"
+              className="button button-outline"
+              style={{ padding: "4px 8px", minHeight: 28, fontSize: 11 }}
+              onClick={onInvite}
+            >
+              Invite
+            </button>
+          )}
+          {canJoin ? (
+            <button
+              type="button"
+              className="button button-outline"
+              style={{ padding: "4px 10px", minHeight: 28, fontSize: 11.5 }}
+              disabled={isRsvpPending}
+              onClick={onJoin}
+            >
+              Join
+            </button>
+          ) : myStatus === "accepted" ? (
+            <span className="role-badge role-admin">Joined</span>
+          ) : null}
+        </div>
       </div>
-      <strong>{activity.title}</strong>
-      <div className="activity-meta-list">
-        <span><CalendarDays size={13} /> {activity.activity_date}</span>
-        {activity.start_time && <span><Clock3 size={13} /> {activity.start_time}</span>}
-        {activity.location && <span><MapPin size={13} /> {activity.location}</span>}
-      </div>
-      <div className="activity-rsvp-foot">
-        {acceptedCount} of {activity.participants.length} accepted
-      </div>
-    </button>
+    </div>
   );
 }

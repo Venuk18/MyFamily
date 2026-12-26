@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
   CalendarDays,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   CircleHelp,
@@ -51,6 +52,7 @@ import { RealCatchUpPage } from "./pages/RealCatchUpPage";
 import { RealChatPage } from "./pages/RealChatPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { TasksPage } from "./pages/TasksPage";
 import { useChatStore } from "./store/chatStore";
 import { useUiStore } from "./uiStore";
 
@@ -68,6 +70,7 @@ const realNavigation = [
   { label: "Catch-Up AI", path: "/catch-up", icon: Sparkles, accent: true },
   { label: "Family Assistant", path: "/assistant", icon: CircleHelp },
   { label: "Activities", path: "/activities", icon: CalendarDays },
+  { label: "Tasks", path: "/tasks", icon: CheckSquare },
   { label: "Groups & Members", path: "/members", icon: UsersRound },
   { label: "Create Group", path: "/families/new", icon: Plus },
   { label: "Settings", path: "/profile", icon: Settings2 },
@@ -144,6 +147,7 @@ function App() {
                 <Route path="/catch-up" element={<RealCatchUpPage />} />
                 <Route path="/assistant" element={<FamilyAssistantPage />} />
                 <Route path="/activities" element={<ActivitiesPage />} />
+                <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/members" element={<FamilyMembersPage />} />
                 <Route path="/families/new" element={<CreateFamilyPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
