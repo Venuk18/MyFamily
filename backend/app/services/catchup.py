@@ -585,6 +585,10 @@ async def answer_family_question(
     member_directory: list[dict[str, str]] | None = None,
     activities_summary: str = "",
     tasks_summary: str = "",
+    games_summary: str = "",
+    preferences_summary: str = "",
+    intent_hint: str | None = None,
+    requested_group_size: int | None = None,
     valid_task_ids: set[str] | None = None,
     user_name: str,
     question: str,
@@ -694,6 +698,11 @@ async def answer_family_question(
         f"Member Directory:\n{directory_lines}\n"
         f"Existing Family Activities:\n{activities_summary or '(None recorded yet.)'}\n"
         f"Existing Family Tasks:\n{tasks_summary or '(None recorded yet.)'}\n"
+        f"Existing Multiplayer Games:\n{games_summary or '(None recorded yet.)'}\n"
+        + (f"Explicit User Preferences: {preferences_summary}\n" if preferences_summary else "")
+        + f"Detected Intent Hint: {intent_hint or 'general'}"
+        + (f" (requested_group_size={requested_group_size})" if requested_group_size else "")
+        + "\n"
         f"{history_block}"
         f"Asking user: {user_name}\n"
         f"Current Request: {question.strip()}\n\n"

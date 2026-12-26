@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas_games import GeneratedGamePreview
+
 CatchUpMode = Literal["quick", "detailed", "important"]
 
 
@@ -148,11 +150,137 @@ class AssistantHistoryTurn(BaseModel):
     reply: str = Field(min_length=1, max_length=4000)
 
 
+class StoryProposal(BaseModel):
+    action: Literal["create", "continue"] = "create"
+    story_id: str | None = None
+    title: str
+    premise: str = ""
+    genre: str = "adventure"
+    tone: str = "warm"
+    chapter_number: int = 1
+    content: str
+    twist_prompt: str | None = None
+    is_fictional: bool = True
+    ready_to_confirm: bool = True
+
+
+class StoryChapterResponse(BaseModel):
+    id: str
+    chapter_number: int
+    author_user_id: str | None = None
+    author_name: str = "AI Storyteller"
+    is_ai_generated: bool = True
+    content: str
+    twist_prompt: str | None = None
+    created_at: str | None = None
+
+
+class StoryResponse(BaseModel):
+    id: str
+    family_id: str
+    title: str
+    premise: str
+    genre: str
+    tone: str
+    status: str
+    created_by: str
+    created_at: str | None = None
+    chapters: list[StoryChapterResponse] = Field(default_factory=list)
+
+
+class StoryContributeRequest(BaseModel):
+    content: str = Field(min_length=3, max_length=3000)
+    twist_prompt: str | None = Field(default=None, max_length=240)
+    generate_ai_continuation: bool = False
+
+
+class AssistantExecuteRequest(BaseModel):
+    proposal_id: str = Field(min_length=1, max_length=120)
+    invited_user_ids: list[str] | None = None
+    activity_date: str | None = None
+    title: str | None = Field(default=None, max_length=140)
+
+
+class AssistantExecuteResponse(BaseModel):
+    proposal_id: str
+    experience_type: str
+    execution_status: str
+    message: str
+    created_id: str
+    navigation_target: str
+
+
 class AssistantChatRequest(BaseModel):
     family_id: str = Field(min_length=1, max_length=120)
     question: str = Field(min_length=2, max_length=1000)
     history: list[AssistantHistoryTurn] = Field(default_factory=list, max_length=12)
     timezone: str | None = Field(default=None, max_length=80)
+    proposal_id: str | None = Field(default=None, max_length=120)
+
+
+class ExperiencePreferencesResponse(BaseModel):
+    user_id: str
+    family_id: str
+    preferred_language: str = "en-IN"
+    interests: list[str] = Field(default_factory=list)
+    favorite_games: list[str] = Field(default_factory=list)
+    favorite_activities: list[str] = Field(default_factory=list)
+    preferred_categories: list[str] = Field(default_factory=list)
+    communication_style: Literal["warm", "playful", "concise"] = "warm"
+    storytelling_preferences: list[str] = Field(default_factory=list)
+    preferred_duration_minutes: int = 20
+    participation_mode: Literal["in_person", "remote", "hybrid"] = "hybrid"
+    proactive_enabled: bool = False
+    suggestion_frequency: Literal["low", "balanced", "frequent"] = "balanced"
+    quiet_hours_start: str | None = None
+    quiet_hours_end: str | None = None
+    notification_opt_in: bool = True
+    cooldown_hours: int = 24
+
+
+class ExperiencePreferencesUpdateRequest(BaseModel):
+    family_id: str = Field(min_length=1, max_length=120)
+    preferred_language: str | None = Field(default=None, max_length=20)
+    interests: list[str] | None = Field(default=None, max_length=20)
+    favorite_games: list[str] | None = Field(default=None, max_length=20)
+    favorite_activities: list[str] | None = Field(default=None, max_length=20)
+    preferred_categories: list[str] | None = Field(default=None, max_length=15)
+    communication_style: Literal["warm", "playful", "concise"] | None = None
+    storytelling_preferences: list[str] | None = Field(default=None, max_length=15)
+    preferred_duration_minutes: int | None = Field(default=None, ge=5, le=240)
+    participation_mode: Literal["in_person", "remote", "hybrid"] | None = None
+    proactive_enabled: bool | None = None
+    suggestion_frequency: Literal["low", "balanced", "frequent"] | None = None
+    quiet_hours_start: str | None = Field(default=None, max_length=5)
+    quiet_hours_end: str | None = Field(default=None, max_length=5)
+    notification_opt_in: bool | None = None
+    cooldown_hours: int | None = Field(default=None, ge=1, le=168)
+
+
+class ProactiveSuggestionItem(BaseModel):
+    suggestion_key: str
+    experience_type: Literal["activity", "game", "story", "catchup"]
+    title: str
+    message: str
+    rationale: str
+    suggested_prompt: str
+    is_fictional: bool = False
+
+
+class ProactiveSuggestionResponse(BaseModel):
+    family_id: str
+    suggestion: ProactiveSuggestionItem | None = None
+    suppressed_reason: str | None = None
+
+
+class ProactiveFeedbackRequest(BaseModel):
+    family_id: str = Field(min_length=1, max_length=120)
+    suggestion_key: str = Field(min_length=1, max_length=160)
+    experience_type: Literal["activity", "game", "story", "catchup"]
+    title: str = Field(min_length=1, max_length=160)
+    rationale: str = Field(default="", max_length=400)
+    action: Literal["accepted", "dismissed", "snoozed"]
+    snooze_hours: int = Field(default=24, ge=1, le=168)
 
 
 class AssistantChatResponse(BaseModel):
@@ -164,9 +292,21 @@ class AssistantChatResponse(BaseModel):
     source_message_ids: list[str] = Field(default_factory=list)
     sources: list[AssistantSourceReference] = Field(default_factory=list)
     findings: list[AssistantFinding] = Field(default_factory=list)
+    proposal_id: str | None = None
+    game_proposal: GeneratedGamePreview | None = None
     activity_proposal: ActivityProposal | None = None
+    story_proposal: StoryProposal | None = None
     task_proposal: TaskProposal | None = None
     recommended_tasks: list[TaskProposal] = Field(default_factory=list)
     suggested_followups: list[str] = Field(default_factory=list)
     confidence_note: str | None = None
+    intent: str | None = None
+    intent_confidence: float | None = None
+    clarification_required: bool = False
+    clarification_question: str | None = None
+    experience_type: str | None = None
+    available_actions: list[str] = Field(default_factory=list)
+    execution_status: str | None = None
+    navigation_target: str | None = None
+    proactive_suggestion: ProactiveSuggestionItem | None = None
     model_used: str

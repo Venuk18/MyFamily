@@ -7,18 +7,38 @@ import { useUiStore } from "../uiStore";
 import { FamilyAssistantPage } from "./FamilyAssistantPage";
 
 const listFamiliesMock = vi.fn();
+const listMembersMock = vi.fn();
 const askFamilyAssistantMock = vi.fn();
 const createFamilyActivityMock = vi.fn();
 const createFamilyTaskMock = vi.fn();
+const executeProposalMock = vi.fn();
+const getProactiveMock = vi.fn();
+const sendProactiveFeedbackMock = vi.fn();
+const getPreferencesMock = vi.fn();
+const updatePreferencesMock = vi.fn();
+const listStoriesMock = vi.fn();
+const contributeStoryMock = vi.fn();
+
+vi.mock("../context/AuthContext", () => ({
+  useAuth: () => ({ user: { id: "u1", email: "arjun@example.com" }, loading: false }),
+}));
 
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
   return {
     ...actual,
     listFamilies: (...args: unknown[]) => listFamiliesMock(...args),
+    listFamilyMembers: (...args: unknown[]) => listMembersMock(...args),
     askFamilyAssistant: (...args: unknown[]) => askFamilyAssistantMock(...args),
     createFamilyActivity: (...args: unknown[]) => createFamilyActivityMock(...args),
     createFamilyTask: (...args: unknown[]) => createFamilyTaskMock(...args),
+    executeAssistantProposal: (...args: unknown[]) => executeProposalMock(...args),
+    getProactiveSuggestion: (...args: unknown[]) => getProactiveMock(...args),
+    sendProactiveFeedback: (...args: unknown[]) => sendProactiveFeedbackMock(...args),
+    getExperiencePreferences: (...args: unknown[]) => getPreferencesMock(...args),
+    updateExperiencePreferences: (...args: unknown[]) => updatePreferencesMock(...args),
+    listFamilyStories: (...args: unknown[]) => listStoriesMock(...args),
+    contributeToStory: (...args: unknown[]) => contributeStoryMock(...args),
   };
 });
 
@@ -40,7 +60,21 @@ describe("FamilyAssistantPage", () => {
     vi.restoreAllMocks();
     useUiStore.getState().setActiveFamilyId(null);
     listFamiliesMock.mockReset();
+    listMembersMock.mockReset();
     askFamilyAssistantMock.mockReset();
+    executeProposalMock.mockReset();
+    getProactiveMock.mockReset();
+    sendProactiveFeedbackMock.mockReset();
+    getPreferencesMock.mockReset();
+    updatePreferencesMock.mockReset();
+    listStoriesMock.mockReset();
+    contributeStoryMock.mockReset();
+    listMembersMock.mockResolvedValue([
+      { user_id: "u1", full_name: "Arjun Sharma", role: "owner" },
+      { user_id: "u2", full_name: "Priya Sharma", role: "member" },
+    ]);
+    getProactiveMock.mockResolvedValue({ family_id: "fam-1", suggestion: null, suppressed_reason: "proactive_disabled" });
+    listStoriesMock.mockResolvedValue([]);
     listFamiliesMock.mockResolvedValue([
       { id: "fam-1", name: "The Sharmas", kind: "family", created_by: "u1", role: "owner", member_count: 6 },
       { id: "fam-2", name: "College Friends", kind: "friends", created_by: "u2", role: "member", member_count: 6 },
@@ -409,5 +443,167 @@ describe("FamilyAssistantPage", () => {
       );
     });
     expect(await screen.findByText(/Created "Family Trivia Night"/i)).toBeInTheDocument();
+  });
+
+  it("renders game proposal, handles expired/failed execution, and confirms real game session", async () => {
+    askFamilyAssistantMock.mockResolvedValueOnce({
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      question: "Create a fun group game for us.",
+      reply: "I have a fun game ready for The Sharmas!",
+      found_in_family_data: true,
+      source_message_ids: [],
+      sources: [],
+      proposal_id: "prop-game-1",
+      game_proposal: {
+        family_id: "fam-1",
+        family_name: "The Sharmas",
+        title: "Who Knows the Sharmas Best?",
+        description: "Family trivia challenge",
+        game_type: "who_knows_best",
+        category: "bonding_game",
+        difficulty: "easy",
+        instructions: ["Join lobby"],
+        rules: ["One guess per round"],
+        total_rounds: 5,
+        questions: [{ round_number: 1, prompt: "Q1?", options: ["A", "B"], correct_option_index: 0, explanation: "A", points: 100 }],
+        model_used: "sarvam-105b-conversations",
+      },
+      model_used: "sarvam-105b-conversations",
+    });
+
+    executeProposalMock
+      .mockRejectedValueOnce(new Error("Proposal expired"))
+      .mockResolvedValueOnce({
+        proposal_id: "prop-game-1",
+        experience_type: "game",
+        execution_status: "executed",
+        message: "Game lobby 'Who Knows the Sharmas Best?' is ready!",
+        created_id: "game-99",
+        navigation_target: "/games/game-99",
+      });
+
+    renderAssistant();
+    await screen.findByRole("heading", { name: /Family AI Assistant/i });
+    expect(screen.getByRole("button", { name: /Speak message/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create a fun group game for us." }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
+
+    expect(await screen.findByText(/Game Proposal: Who Knows the Sharmas Best\?/i)).toBeInTheDocument();
+    expect(executeProposalMock).not.toHaveBeenCalled();
+
+    // First confirm fails -> shows error, no fake success
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Open Game Lobby/i }));
+    expect(await screen.findByText(/Proposal expired/i)).toBeInTheDocument();
+
+    // Second confirm succeeds
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Open Game Lobby/i }));
+    await waitFor(() => {
+      expect(executeProposalMock).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByText(/Open Game Lobby/i)).toBeInTheDocument();
+  });
+
+  it("renders proactive banner, preferences drawer, and fictional collaborative story flow", async () => {
+    getProactiveMock.mockResolvedValueOnce({
+      family_id: "fam-1",
+      suggestion: {
+        suggestion_key: "activity:bonding:2026-12-26",
+        experience_type: "activity",
+        title: "Plan a 20-minute bonding activity",
+        message: "How about a quick bonding game?",
+        rationale: "Prioritized for your group.",
+        suggested_prompt: "Tell us a fun collaborative story.",
+        is_fictional: false,
+      },
+    });
+    sendProactiveFeedbackMock.mockResolvedValueOnce({ status: "dismissed", suggestion_key: "activity:bonding:2026-12-26" });
+    getPreferencesMock.mockResolvedValueOnce({
+      user_id: "u1",
+      family_id: "fam-1",
+      preferred_language: "en-IN",
+      interests: ["trivia"],
+      favorite_games: [],
+      favorite_activities: [],
+      preferred_categories: [],
+      communication_style: "warm",
+      storytelling_preferences: [],
+      preferred_duration_minutes: 20,
+      participation_mode: "hybrid",
+      proactive_enabled: false,
+      suggestion_frequency: "balanced",
+      quiet_hours_start: null,
+      quiet_hours_end: null,
+      notification_opt_in: true,
+      cooldown_hours: 24,
+    });
+    updatePreferencesMock.mockResolvedValueOnce({
+      user_id: "u1",
+      family_id: "fam-1",
+      preferred_language: "en-IN",
+      interests: ["trivia", "cooking"],
+      favorite_games: [],
+      favorite_activities: [],
+      preferred_categories: [],
+      communication_style: "warm",
+      storytelling_preferences: [],
+      preferred_duration_minutes: 20,
+      participation_mode: "hybrid",
+      proactive_enabled: true,
+      suggestion_frequency: "balanced",
+      quiet_hours_start: null,
+      quiet_hours_end: null,
+      notification_opt_in: true,
+      cooldown_hours: 24,
+    });
+    askFamilyAssistantMock.mockResolvedValueOnce({
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      question: "Tell us a fun collaborative story.",
+      reply: "Once upon a rainy evening...",
+      found_in_family_data: true,
+      source_message_ids: [],
+      sources: [],
+      proposal_id: "prop-story-1",
+      story_proposal: {
+        action: "create",
+        title: "The Lantern of Coorg",
+        premise: "A fictional mystery.",
+        genre: "mystery",
+        tone: "warm",
+        chapter_number: 1,
+        content: "Once upon a rainy evening...",
+        twist_prompt: "Who left the lantern?",
+        is_fictional: true,
+        ready_to_confirm: true,
+      },
+      model_used: "sarvam-105b-conversations",
+    });
+
+    renderAssistant();
+    expect(await screen.findByText(/Plan a 20-minute bonding activity/i)).toBeInTheDocument();
+
+    // Dismiss proactive banner
+    fireEvent.click(screen.getByRole("button", { name: /^Dismiss$/i }));
+    await waitFor(() => {
+      expect(sendProactiveFeedbackMock).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "dismissed" }),
+      );
+    });
+
+    // Open Preferences drawer, edit, and save
+    fireEvent.click(screen.getByRole("button", { name: /Preferences/i }));
+    expect(await screen.findByText(/Experience Preferences/i)).toBeInTheDocument();
+    const interestsInput = await screen.findByPlaceholderText(/cooking, trivia/i);
+    fireEvent.change(interestsInput, { target: { value: "trivia, cooking" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save Preferences/i }));
+    expect(await screen.findByText(/Preferences saved\./i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Close preferences/i }));
+
+    // Generate fictional story proposal
+    fireEvent.click(screen.getByRole("button", { name: "Tell us a fun collaborative story." }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
+    expect(await screen.findByText(/Fictional Collaborative Story: The Lantern of Coorg/i)).toBeInTheDocument();
   });
 });

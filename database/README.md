@@ -24,3 +24,7 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
 9. `migrations/009_multiplayer_games.sql` — creates `game_sessions`,
    `game_session_players`, `game_questions`, `game_answers`, and `game_scores`
    with RLS policies and Supabase Realtime.
+10. `migrations/010_collaborative_stories.sql` — creates `family_stories` and
+    `family_story_chapters` with RLS policies and Supabase Realtime.
+11. `migrations/011_preferences_and_proactive_intelligence.sql` — creates
+    `member_experience_preferences` and `proactive_suggestion_events` with RLS.

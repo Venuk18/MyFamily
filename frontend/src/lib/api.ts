@@ -495,18 +495,30 @@ export type AssistantChatResult = {
   source_message_ids: string[];
   sources: AssistantSourceReference[];
   findings?: AssistantFinding[];
+  proposal_id?: string | null;
+  game_proposal?: GeneratedGamePreview | null;
   activity_proposal?: ActivityProposal | null;
+  story_proposal?: StoryProposal | null;
   task_proposal?: TaskProposal | null;
   recommended_tasks?: TaskProposal[];
   suggested_followups?: string[];
   confidence_note?: string | null;
+  intent?: string | null;
+  intent_confidence?: number | null;
+  clarification_required?: boolean;
+  clarification_question?: string | null;
+  experience_type?: string | null;
+  available_actions?: string[];
+  execution_status?: string | null;
+  navigation_target?: string | null;
+  proactive_suggestion?: ProactiveSuggestionItem | null;
   model_used: string;
 };
 
 export function askFamilyAssistant(
   familyId: string,
   question: string,
-  options?: { history?: AssistantHistoryTurn[]; timezone?: string },
+  options?: { history?: AssistantHistoryTurn[]; timezone?: string; proposalId?: string | null },
 ): Promise<AssistantChatResult> {
   return apiFetch<AssistantChatResult>("/api/v1/assistant/chat", {
     method: "POST",
@@ -515,6 +527,7 @@ export function askFamilyAssistant(
       question,
       history: options?.history ?? [],
       timezone: options?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+      proposal_id: options?.proposalId ?? null,
     }),
   });
 }
@@ -1010,4 +1023,162 @@ export function cancelGameSession(sessionId: string): Promise<GameSessionDetail>
   return apiFetch<GameSessionDetail>(`/api/v1/games/${encodeURIComponent(sessionId)}/cancel`, {
     method: "POST",
   });
+}
+
+export type StoryProposal = {
+  action: "create" | "continue";
+  story_id?: string | null;
+  title: string;
+  premise: string;
+  genre: string;
+  tone: string;
+  chapter_number: number;
+  content: string;
+  twist_prompt?: string | null;
+  is_fictional: boolean;
+  ready_to_confirm: boolean;
+};
+
+export type AssistantExecuteResult = {
+  proposal_id: string;
+  experience_type: string;
+  execution_status: string;
+  message: string;
+  created_id: string;
+  navigation_target: string;
+};
+
+export type ExperiencePreferences = {
+  user_id: string;
+  family_id: string;
+  preferred_language: string;
+  interests: string[];
+  favorite_games: string[];
+  favorite_activities: string[];
+  preferred_categories: string[];
+  communication_style: "warm" | "playful" | "concise";
+  storytelling_preferences: string[];
+  preferred_duration_minutes: number;
+  participation_mode: "in_person" | "remote" | "hybrid";
+  proactive_enabled: boolean;
+  suggestion_frequency: "low" | "balanced" | "frequent";
+  quiet_hours_start?: string | null;
+  quiet_hours_end?: string | null;
+  notification_opt_in: boolean;
+  cooldown_hours: number;
+};
+
+export type ProactiveSuggestionItem = {
+  suggestion_key: string;
+  experience_type: "activity" | "game" | "story" | "catchup";
+  title: string;
+  message: string;
+  rationale: string;
+  suggested_prompt: string;
+  is_fictional: boolean;
+};
+
+export type ProactiveSuggestionResponse = {
+  family_id: string;
+  suggestion?: ProactiveSuggestionItem | null;
+  suppressed_reason?: string | null;
+};
+
+export function executeAssistantProposal(payload: {
+  proposal_id: string;
+  invited_user_ids?: string[];
+  activity_date?: string;
+  title?: string;
+}): Promise<AssistantExecuteResult> {
+  return apiFetch<AssistantExecuteResult>("/api/v1/assistant/execute", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getExperiencePreferences(familyId: string): Promise<ExperiencePreferences> {
+  return apiFetch<ExperiencePreferences>(
+    `/api/v1/assistant/preferences?family_id=${encodeURIComponent(familyId)}`,
+  );
+}
+
+export function updateExperiencePreferences(
+  payload: Partial<Omit<ExperiencePreferences, "user_id">> & { family_id: string },
+): Promise<ExperiencePreferences> {
+  return apiFetch<ExperiencePreferences>("/api/v1/assistant/preferences", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getProactiveSuggestion(
+  familyId: string,
+  timezone?: string,
+): Promise<ProactiveSuggestionResponse> {
+  const tz = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return apiFetch<ProactiveSuggestionResponse>(
+    `/api/v1/assistant/proactive?family_id=${encodeURIComponent(familyId)}&timezone=${encodeURIComponent(tz)}`,
+  );
+}
+
+export function sendProactiveFeedback(payload: {
+  family_id: string;
+  suggestion_key: string;
+  experience_type: "activity" | "game" | "story" | "catchup";
+  title: string;
+  rationale?: string;
+  action: "accepted" | "dismissed" | "snoozed";
+  snooze_hours?: number;
+}): Promise<{ status: string; suggestion_key: string }> {
+  return apiFetch<{ status: string; suggestion_key: string }>("/api/v1/assistant/proactive/feedback", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export type StoryChapter = {
+  id: string;
+  chapter_number: number;
+  author_user_id?: string | null;
+  author_name: string;
+  is_ai_generated: boolean;
+  content: string;
+  twist_prompt?: string | null;
+  created_at?: string | null;
+};
+
+export type StoryRecord = {
+  id: string;
+  family_id: string;
+  title: string;
+  premise: string;
+  genre: string;
+  tone: string;
+  status: string;
+  created_by: string;
+  created_at?: string | null;
+  chapters: StoryChapter[];
+};
+
+export function listFamilyStories(familyId: string): Promise<StoryRecord[]> {
+  return apiFetch<StoryRecord[]>(
+    `/api/v1/assistant/stories?family_id=${encodeURIComponent(familyId)}`,
+  );
+}
+
+export function contributeToStory(
+  storyId: string,
+  payload: {
+    content: string;
+    twist_prompt?: string | null;
+    generate_ai_continuation?: boolean;
+  },
+): Promise<StoryRecord> {
+  return apiFetch<StoryRecord>(
+    `/api/v1/assistant/stories/${encodeURIComponent(storyId)}/contribute`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }

@@ -557,3 +557,4 @@ button:focus-visible, a:focus-visible { outline: 3px solid #a4b59a; outline-offs
 .game-reveal-box { margin-top: 16px; padding: 12px 14px; border-radius: 12px; background: #f9f7f2; border: 1px solid #e6e1d5; animation: gameRevealPulse .35s ease; }
 .game-winner-banner { background: linear-gradient(135deg, #f8f5ec 0%, #eef3ea 100%); border-color: #d6dfd0; }
 @keyframes gameRevealPulse { from { opacity: 0.4; transform: scale(0.985); } to { opacity: 1; transform: scale(1); } }
+.proactive-banner { padding: 14px 18px; background: linear-gradient(135deg, #f9f7f2 0%, #f1f5ee 100%); border-left: 3px solid #61715d; }
