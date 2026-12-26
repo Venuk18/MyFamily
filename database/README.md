@@ -13,3 +13,5 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
 4. `migrations/004_groups_and_messaging.sql` — adds `kind` (`family`/`friends`)
    to `families`, creates `conversations`, `conversation_participants`, and
    `messages` with RLS and Supabase Realtime.
+5. `migrations/005_profile_preferred_language.sql` — adds `preferred_language`
+   (default `'en-IN'`) to `public.profiles`.

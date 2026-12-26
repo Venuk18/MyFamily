@@ -18,10 +18,12 @@ import {
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MessageListenButton } from "../components/MessageListenButton";
+import { MessageTranslateControl } from "../components/MessageTranslateButton";
 import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
 import { useAuth } from "../context/AuthContext";
 import {
   createConversation,
+  getMyProfile,
   listConversationMessages,
   listFamilies,
   listFamilyMembers,
@@ -70,6 +72,12 @@ export function RealChatPage() {
     queryKey: ["families"],
     queryFn: listFamilies,
   });
+
+  const profileQuery = useQuery({
+    queryKey: ["my-profile"],
+    queryFn: getMyProfile,
+  });
+  const preferredLanguage = profileQuery.data?.preferred_language || "en-IN";
 
   const conversations = conversationsQuery.data ?? [];
   const activeConv: ConversationRecord | null =
@@ -430,7 +438,13 @@ export function RealChatPage() {
 
                           <div className="chat-bubble-footer">
                             {msg.content && (
-                              <MessageListenButton messageId={msg.id} text={msg.content} />
+                              <div className="msg-action-group">
+                                <MessageListenButton messageId={msg.id} text={msg.content} />
+                                <MessageTranslateControl
+                                  messageId={msg.id}
+                                  targetLanguage={preferredLanguage}
+                                />
+                              </div>
                             )}
                             <div className="chat-message-time">
                             {new Date(msg.created_at).toLocaleTimeString([], {

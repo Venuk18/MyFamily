@@ -418,3 +418,101 @@ async def call_sarvam_tts(
         raise SarvamMalformedResponseError("Sarvam TTS returned empty audio data.")
 
     return audio_bytes
+
+
+SUPPORTED_TRANSLATION_LANGUAGES: dict[str, str] = {
+    "en-IN": "English",
+    "te-IN": "Telugu",
+    "hi-IN": "Hindi",
+    "ta-IN": "Tamil",
+    "kn-IN": "Kannada",
+    "ml-IN": "Malayalam",
+    "bn-IN": "Bengali",
+    "mr-IN": "Marathi",
+    "gu-IN": "Gujarati",
+    "pa-IN": "Punjabi",
+    "od-IN": "Odia",
+}
+
+
+def normalize_translation_language(code: str) -> str:
+    cleaned = code.strip()
+    if cleaned == "or-IN":
+        return "od-IN"
+    return cleaned
+
+
+async def call_sarvam_translate(
+    text: str,
+    target_language: str,
+    *,
+    source_language: str = "auto",
+) -> tuple[str, str]:
+    """
+    Translate text via Sarvam AI Translate API and return (translated_text, source_language_code).
+    Never logs private message text or API keys.
+    """
+    settings = get_settings()
+    if not settings.sarvam_api_key:
+        raise SarvamConfigError("SARVAM_API_KEY is not configured on the backend.")
+
+    normalized_target = normalize_translation_language(target_language)
+    if normalized_target not in SUPPORTED_TRANSLATION_LANGUAGES:
+        raise ValueError(f"Unsupported translation target language: {target_language}")
+
+    headers = {
+        "api-subscription-key": settings.sarvam_api_key,
+        "Content-Type": "application/json",
+    }
+    mode = "formal" if settings.sarvam_translate_model.startswith("sarvam-translate") else "modern-colloquial"
+    payload = {
+        "input": text,
+        "source_language_code": source_language,
+        "target_language_code": normalized_target,
+        "model": settings.sarvam_translate_model,
+        "mode": mode,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(settings.sarvam_translate_url, headers=headers, json=payload)
+    except httpx.TimeoutException as exc:
+        logger.warning("Sarvam Translate timeout: model=%s", settings.sarvam_translate_model)
+        raise SarvamTimeoutError("Sarvam Translate timed out. Please try again.") from exc
+    except httpx.RequestError as exc:
+        logger.error("Sarvam Translate transport error: model=%s err=%s", settings.sarvam_translate_model, type(exc).__name__)
+        raise SarvamAPIError(f"Could not reach Sarvam Translate: {exc}") from exc
+
+    logger.info(
+        "Sarvam Translate HTTP response: status=%d model=%s target=%s",
+        response.status_code,
+        settings.sarvam_translate_model,
+        normalized_target,
+    )
+
+    if response.status_code == 429:
+        raise SarvamRateLimitError("Sarvam Translate rate limit reached. Please wait a moment and retry.")
+
+    if response.status_code >= 400:
+        detail = response.text[:300]
+        try:
+            err_json = response.json()
+            if isinstance(err_json, dict):
+                detail = str(err_json.get("message") or err_json.get("detail") or err_json.get("error") or detail)
+        except Exception:
+            pass
+        raise SarvamAPIError(f"Sarvam Translate returned {response.status_code}: {detail}")
+
+    try:
+        data = response.json()
+        translated = data.get("translated_text")
+        detected_source = data.get("source_language_code") or source_language
+    except (ValueError, AttributeError) as exc:
+        logger.warning("Sarvam Translate parse failure: category=invalid_json")
+        raise SarvamMalformedResponseError("Sarvam Translate returned an unexpected response format.") from exc
+
+    if not isinstance(translated, str) or not translated.strip():
+        logger.warning("Sarvam Translate parse failure: category=empty_translation")
+        raise SarvamMalformedResponseError("Sarvam Translate returned an empty translation.")
+
+    return translated.strip(), str(detected_source)

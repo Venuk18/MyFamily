@@ -6,6 +6,7 @@ from supabase import Client
 
 from app.auth import AuthenticatedUser, get_current_user
 from app.schemas import ProfileResponse, ProfileUpdateRequest
+from app.services.sarvam import SUPPORTED_TRANSLATION_LANGUAGES, normalize_translation_language
 from app.supabase_client import get_supabase_admin
 
 router = APIRouter(prefix="/api/profiles", tags=["profiles"])
@@ -70,20 +71,31 @@ async def get_my_profile(
     try:
         result = (
             supabase.table("profiles")
-            .select("id, email, username, full_name, avatar_url, created_at")
+            .select("id, email, username, full_name, avatar_url, preferred_language, created_at")
             .eq("id", current_user.id)
             .limit(1)
             .execute()
         )
     except APIError as exc:
-        _raise_for_postgrest_error(exc)
+        if getattr(exc, "code", None) == "42703":
+            result = (
+                supabase.table("profiles")
+                .select("id, email, username, full_name, avatar_url, created_at")
+                .eq("id", current_user.id)
+                .limit(1)
+                .execute()
+            )
+        else:
+            _raise_for_postgrest_error(exc)
 
     if not result.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Profile not found.",
         )
-    return ProfileResponse(**result.data[0])
+    row = dict(result.data[0])
+    row.setdefault("preferred_language", "en-IN")
+    return ProfileResponse(**row)
 
 
 @router.patch("/me", response_model=ProfileResponse)
@@ -96,6 +108,14 @@ async def update_my_profile(
     updates: dict[str, str | None] = {"full_name": payload.full_name.strip()}
     if payload.avatar_url is not None:
         updates["avatar_url"] = payload.avatar_url.strip() or None
+    if payload.preferred_language is not None:
+        norm_lang = normalize_translation_language(payload.preferred_language)
+        if norm_lang not in SUPPORTED_TRANSLATION_LANGUAGES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unsupported preferred language '{payload.preferred_language}'.",
+            )
+        updates["preferred_language"] = norm_lang
 
     try:
         if payload.username is not None:

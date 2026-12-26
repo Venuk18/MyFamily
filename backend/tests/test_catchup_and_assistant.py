@@ -189,27 +189,9 @@ def test_catchup_ask_followup_returns_grounded_sources() -> None:
     assert body["source_message_ids"] == ["mf-4", "mf-5"]
 
 
-def test_assistant_chat_endpoint() -> None:
-    sarvam_payload = json.dumps(
-        {
-            "reply": "Here is a warm reminder for Sunday's 1:00 PM lunch at home.",
-            "source_message_ids": ["mf-5"],
-        }
+def test_assistant_chat_requires_auth() -> None:
+    response = client.post(
+        "/api/v1/assistant/chat",
+        json={"family_id": "fam-1", "question": "What are our Sunday plans?"},
     )
-
-    with patch(
-        "app.services.catchup.call_sarvam_chat",
-        new=AsyncMock(return_value=(sarvam_payload, "sarvam-105b-conversations")),
-    ):
-        response = client.post(
-            "/api/v1/assistant/chat",
-            json={
-                "question": "Draft a short reminder for Sunday lunch.",
-                "messages": SAMPLE_MESSAGES,
-            },
-        )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert "Sunday" in body["reply"]
-    assert body["source_message_ids"] == ["mf-5"]
+    assert response.status_code in (401, 503)

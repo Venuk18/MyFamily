@@ -277,3 +277,151 @@ async def synthesize_voice(
         media_type="audio/wav",
         headers={"X-Detected-Language": resolved_lang, "X-TTS-Cache": "MISS"},
     )
+
+
+from app.services.sarvam import (
+    SUPPORTED_TRANSLATION_LANGUAGES,
+    call_sarvam_translate,
+    normalize_translation_language,
+)
+
+MAX_TRANSLATION_CACHE_ITEMS = 200
+_translation_cache: OrderedDict[tuple[str, str, str, str, str], tuple[str, str]] = OrderedDict()
+
+
+def reset_translation_cache() -> None:
+    """Clear in-memory translation cache (intended for tests)."""
+    _translation_cache.clear()
+
+
+class TranslateRequest(BaseModel):
+    message_id: str
+    target_language: str
+
+
+class TranslateResponse(BaseModel):
+    message_id: str
+    original_text: str
+    original_language: str
+    translated_text: str
+    target_language: str
+    status: str = "ok"
+
+
+@router.post("/translate", response_model=TranslateResponse)
+async def translate_message(
+    payload: TranslateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> TranslateResponse:
+    """
+    Translate an authorized database message on demand into the requested target language.
+    Never modifies the original database message.
+    """
+    _enforce_rate_limit(current_user.id)
+
+    norm_target = normalize_translation_language(payload.target_language)
+    if norm_target not in SUPPORTED_TRANSLATION_LANGUAGES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unsupported target language '{payload.target_language}'.",
+        )
+
+    try:
+        msg_res = (
+            supabase.table("messages")
+            .select("id, conversation_id, content")
+            .eq("id", payload.message_id)
+            .limit(1)
+            .execute()
+        )
+    except APIError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Messaging database is unavailable.",
+        ) from exc
+
+    if not msg_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
+
+    msg_row = msg_res.data[0]
+    part_res = (
+        supabase.table("conversation_participants")
+        .select("user_id")
+        .eq("conversation_id", msg_row["conversation_id"])
+        .eq("user_id", current_user.id)
+        .limit(1)
+        .execute()
+    )
+    if not part_res.data:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this message.",
+        )
+
+    original_text = (msg_row.get("content") or "").strip()
+    if not original_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Message has no text to translate.",
+        )
+
+    settings = get_settings()
+    max_chars = 2000 if settings.sarvam_translate_model.startswith("sarvam-translate") else 1000
+    if len(original_text) > max_chars:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Message exceeds the {max_chars}-character translation limit.",
+        )
+
+    text_hash = hashlib.sha256(original_text.encode("utf-8")).hexdigest()
+    detected_hint = detect_tts_language(original_text)
+    cache_key = (
+        msg_row["id"],
+        text_hash,
+        detected_hint,
+        norm_target,
+        settings.sarvam_translate_model,
+    )
+
+    if cache_key in _translation_cache:
+        _translation_cache.move_to_end(cache_key)
+        cached_translated, cached_source = _translation_cache[cache_key]
+        return TranslateResponse(
+            message_id=msg_row["id"],
+            original_text=original_text,
+            original_language=cached_source,
+            translated_text=cached_translated,
+            target_language=norm_target,
+            status="ok",
+        )
+
+    try:
+        translated_text, detected_source = await call_sarvam_translate(
+            original_text,
+            norm_target,
+            source_language="auto",
+        )
+    except SarvamConfigError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except SarvamRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except SarvamTimeoutError as exc:
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+    except SarvamMalformedResponseError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except SarvamAPIError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    _translation_cache[cache_key] = (translated_text, detected_source)
+    if len(_translation_cache) > MAX_TRANSLATION_CACHE_ITEMS:
+        _translation_cache.popitem(last=False)
+
+    return TranslateResponse(
+        message_id=msg_row["id"],
+        original_text=original_text,
+        original_language=detected_source,
+        translated_text=translated_text,
+        target_language=norm_target,
+        status="ok",
+    )

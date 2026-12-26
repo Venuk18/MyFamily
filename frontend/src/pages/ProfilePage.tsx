@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, LogOut, Save } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { getMyProfile, updateMyProfile } from "../lib/api";
+import { getMyProfile, SUPPORTED_LANGUAGES, updateMyProfile } from "../lib/api";
 
 export function ProfilePage() {
   const { signOut } = useAuth();
@@ -19,6 +19,7 @@ export function ProfilePage() {
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
+  const [preferredLanguage, setPreferredLanguage] = useState("en-IN");
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -26,6 +27,7 @@ export function ProfilePage() {
       setUsername(profileQuery.data.username ?? "");
       setFullName(profileQuery.data.full_name);
       setAvatarUrl(profileQuery.data.avatar_url ?? "");
+      setPreferredLanguage(profileQuery.data.preferred_language ?? "en-IN");
     }
   }, [profileQuery.data]);
 
@@ -35,6 +37,7 @@ export function ProfilePage() {
         full_name: fullName.trim(),
         username: username.trim() ? username.trim().toLowerCase() : undefined,
         avatar_url: avatarUrl.trim() || null,
+        preferred_language: preferredLanguage,
       }),
     onSuccess: async () => {
       setFeedback({ type: "success", text: "Profile updated." });
@@ -125,6 +128,22 @@ export function ProfilePage() {
                 onChange={(e) => setAvatarUrl(e.target.value)}
                 disabled={updateMutation.isPending}
               />
+            </label>
+
+            <label className="field">
+              <span>Preferred language for message translation</span>
+              <select
+                aria-label="Preferred language"
+                value={preferredLanguage}
+                onChange={(e) => setPreferredLanguage(e.target.value)}
+                disabled={updateMutation.isPending}
+              >
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
             </label>
 
             {profileQuery.data.created_at && (

@@ -39,6 +39,7 @@ import { getMyProfile, listFamilies, listFamilyMembers, listMyConversations } fr
 import type { Family, Profile } from "./lib/api";
 import { CreateFamilyPage } from "./pages/CreateFamilyPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { FamilyAssistantPage } from "./pages/FamilyAssistantPage";
 import { FamilyMembersPage } from "./pages/FamilyMembersPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { HomePage } from "./pages/HomePage";
@@ -64,6 +65,7 @@ const realNavigation = [
   { label: "Dashboard", path: "/", icon: Home },
   { label: "Messages", path: "/chat", icon: MessageCircle, showUnread: true },
   { label: "Catch-Up AI", path: "/catch-up", icon: Sparkles, accent: true },
+  { label: "Family Assistant", path: "/assistant", icon: CircleHelp },
   { label: "Groups & Members", path: "/members", icon: UsersRound },
   { label: "Create Group", path: "/families/new", icon: Plus },
   { label: "Settings", path: "/profile", icon: Settings2 },
@@ -138,6 +140,7 @@ function App() {
                 <Route path="/" element={<RealDashboard />} />
                 <Route path="/chat" element={<RealChatPage />} />
                 <Route path="/catch-up" element={<RealCatchUpPage />} />
+                <Route path="/assistant" element={<FamilyAssistantPage />} />
                 <Route path="/members" element={<FamilyMembersPage />} />
                 <Route path="/families/new" element={<CreateFamilyPage />} />
                 <Route path="/profile" element={<ProfilePage />} />

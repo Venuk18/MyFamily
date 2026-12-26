@@ -65,6 +65,14 @@ class Settings:
     def sarvam_tts_url(self) -> str:
         return os.getenv("SARVAM_TTS_URL", "https://api.sarvam.ai/text-to-speech").strip()
 
+    @property
+    def sarvam_translate_model(self) -> str:
+        return os.getenv("SARVAM_TRANSLATE_MODEL", "mayura:v1").strip() or "mayura:v1"
+
+    @property
+    def sarvam_translate_url(self) -> str:
+        return os.getenv("SARVAM_TRANSLATE_URL", "https://api.sarvam.ai/translate").strip()
+
 
 @lru_cache
 def get_settings() -> Settings:

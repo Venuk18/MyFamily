@@ -86,14 +86,26 @@ class CatchUpAskResponse(BaseModel):
     model_used: str
 
 
+class AssistantSourceReference(BaseModel):
+    message_id: str
+    conversation_id: str
+    conversation_title: str
+    sender_name: str
+    timestamp: str
+    snippet: str
+
+
 class AssistantChatRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=1000)
-    family_name: str = Field(default="The Sharma Family", min_length=1, max_length=120)
-    user_name: str = Field(default="Arjun Sharma", min_length=1, max_length=120)
-    messages: list[CatchUpMessageInput] = Field(default_factory=list)
+    family_id: str = Field(min_length=1, max_length=120)
+    question: str = Field(min_length=2, max_length=1000)
 
 
 class AssistantChatResponse(BaseModel):
+    family_id: str
+    family_name: str
+    question: str
     reply: str
+    found_in_family_data: bool = True
     source_message_ids: list[str] = Field(default_factory=list)
+    sources: list[AssistantSourceReference] = Field(default_factory=list)
     model_used: str

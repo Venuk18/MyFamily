@@ -13,6 +13,7 @@ class ProfileResponse(BaseModel):
     username: str | None = None
     full_name: str
     avatar_url: str | None = None
+    preferred_language: str = "en-IN"
     created_at: str | None = None
 
 
@@ -20,6 +21,7 @@ class ProfileUpdateRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=100)
     username: str | None = Field(default=None, min_length=3, max_length=30)
     avatar_url: str | None = Field(default=None, max_length=500)
+    preferred_language: str | None = Field(default=None, min_length=2, max_length=16)
 
 
 class FamilyCreateRequest(BaseModel):

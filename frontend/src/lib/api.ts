@@ -12,8 +12,23 @@ export type Profile = {
   username?: string | null;
   full_name: string;
   avatar_url?: string | null;
+  preferred_language?: string;
   created_at?: string | null;
 };
+
+export const SUPPORTED_LANGUAGES = [
+  { code: "en-IN", label: "English" },
+  { code: "te-IN", label: "Telugu (తెలుగు)" },
+  { code: "hi-IN", label: "Hindi (हिन्दी)" },
+  { code: "ta-IN", label: "Tamil (தமிழ்)" },
+  { code: "kn-IN", label: "Kannada (ಕನ್ನಡ)" },
+  { code: "ml-IN", label: "Malayalam (മലയാളം)" },
+  { code: "bn-IN", label: "Bengali (বাংলা)" },
+  { code: "mr-IN", label: "Marathi (मराठी)" },
+  { code: "gu-IN", label: "Gujarati (ગુજરાતી)" },
+  { code: "pa-IN", label: "Punjabi (ਪੰਜਾਬੀ)" },
+  { code: "od-IN", label: "Odia (ଓଡ଼ିଆ)" },
+] as const;
 
 export type Family = {
   id: string;
@@ -127,6 +142,7 @@ export function updateMyProfile(payload: {
   full_name: string;
   username?: string;
   avatar_url?: string | null;
+  preferred_language?: string;
 }): Promise<Profile> {
   return apiFetch<Profile>("/api/profiles/me", {
     method: "PATCH",
@@ -424,4 +440,58 @@ export async function synthesizeMessageAudio(
   const blob = await response.blob();
   const detectedLanguage = response.headers.get("X-Detected-Language");
   return { blob, detectedLanguage };
+}
+
+
+export type TranslateMessageResult = {
+  message_id: string;
+  original_text: string;
+  original_language: string;
+  translated_text: string;
+  target_language: string;
+  status: string;
+};
+
+export function translateMessage(
+  messageId: string,
+  targetLanguage: string,
+): Promise<TranslateMessageResult> {
+  return apiFetch<TranslateMessageResult>("/api/voice/translate", {
+    method: "POST",
+    body: JSON.stringify({
+      message_id: messageId,
+      target_language: targetLanguage,
+    }),
+  });
+}
+
+
+export type AssistantSourceReference = {
+  message_id: string;
+  conversation_id: string;
+  conversation_title: string;
+  sender_name: string;
+  timestamp: string;
+  snippet: string;
+};
+
+export type AssistantChatResult = {
+  family_id: string;
+  family_name: string;
+  question: string;
+  reply: string;
+  found_in_family_data: boolean;
+  source_message_ids: string[];
+  sources: AssistantSourceReference[];
+  model_used: string;
+};
+
+export function askFamilyAssistant(
+  familyId: string,
+  question: string,
+): Promise<AssistantChatResult> {
+  return apiFetch<AssistantChatResult>("/api/v1/assistant/chat", {
+    method: "POST",
+    body: JSON.stringify({ family_id: familyId, question }),
+  });
 }
