@@ -21,7 +21,10 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
+import { CompanionOrb } from "../components/CompanionOrb";
+import type { CompanionState } from "../components/CompanionOrb";
 import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
 import { useAuth } from "../context/AuthContext";
 import { AssistantPreferencesDrawer } from "../features/assistant/AssistantPreferencesDrawer";
@@ -196,6 +199,7 @@ export function FamilyAssistantPage() {
         ],
       }));
       setQuestionInput("");
+      setRecentReplyPulse(true);
       if (result.execution_status === "executed" && result.navigation_target?.startsWith("/games/")) {
         navigate(result.navigation_target);
       }
@@ -236,6 +240,16 @@ export function FamilyAssistantPage() {
   function handleRetry(question: string) {
     sendQuestion(question);
   }
+
+  const [voiceStatus, setVoiceStatus] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [recentReplyPulse, setRecentReplyPulse] = useState(false);
+  const prefersReduced = useReducedMotion();
+
+  useEffect(() => {
+    if (!recentReplyPulse) return;
+    const t = window.setTimeout(() => setRecentReplyPulse(false), 2600);
+    return () => window.clearTimeout(t);
+  }, [recentReplyPulse]);
 
   const executeProposalMutation = useMutation({
     mutationFn: ({
@@ -419,58 +433,151 @@ export function FamilyAssistantPage() {
       ? proactiveQuery.data.suggestion
       : null;
 
+  const firstName =
+    (user?.user_metadata?.full_name as string | undefined)?.split(" ")[0] ||
+    user?.email?.split("@")[0] ||
+    "there";
+  const hourNow = new Date().getHours();
+  const greetingPrefix =
+    hourNow < 12 ? "Good morning" : hourNow < 17 ? "Good afternoon" : "Good evening";
+
+  const latestTurn = turns[turns.length - 1];
+  const hasActiveHostingProposal = Boolean(
+    latestTurn?.result &&
+      ((latestTurn.result.game_proposal && !latestTurn.gameDismissed) ||
+        (latestTurn.result.story_proposal && !latestTurn.storyDismissed) ||
+        latestTurn.result.activity_proposal),
+  );
+  const companionState: CompanionState =
+    voiceStatus === "recording"
+      ? "listening"
+      : askMutation.isPending || voiceStatus === "transcribing"
+        ? "thinking"
+        : hasActiveHostingProposal
+          ? "hosting"
+          : recentReplyPulse
+            ? "responding"
+            : "idle";
+
   return (
     <div className="assistant-page">
-      <header className="catchup-hero">
-        <div className="catchup-hero-top">
-          <div>
-            <div className="eyebrow"><span className="eyebrow-line" /> MYFAMILY COMPANION · EXPERIENCE AGENT</div>
-            <h1>Family AI Assistant</h1>
-            <p>
-              Catch up on chats, launch multiplayer games, plan bonding activities, and co-write stories with{" "}
-              <strong>{selectedFamily.name}</strong>.
-            </p>
+      <header className="catchup-hero companion-hero">
+        <div className="companion-hero-grid">
+          <div className="companion-orb-column">
+            <CompanionOrb
+              state={companionState}
+              size="lg"
+              onClick={() => {
+                if (!askMutation.isPending) {
+                  sendQuestion("Suggest something fun for our group.");
+                }
+              }}
+            />
           </div>
 
-          <div className="form-actions" style={{ alignItems: "flex-end" }}>
-            <label className="catchup-select-wrap">
-              <span>Selected family</span>
-              <select
-                aria-label="Select family"
-                value={selectedFamily.id}
-                onChange={(e) => {
-                  setActiveFamilyId(e.target.value);
-                  setPendingQuestion(null);
-                  setDismissedProactiveKey(null);
-                }}
+          <div className="companion-hero-content">
+            <div className="catchup-hero-top">
+              <div>
+                <div className="eyebrow"><span className="eyebrow-line" /> MYFAMILY COMPANION · {greetingPrefix.toUpperCase()}, {firstName.toUpperCase()}</div>
+                <h1>Family AI Assistant</h1>
+                <p>
+                  {greetingPrefix}, {firstName}! Your living companion for <strong>{selectedFamily.name}</strong> — catch up on chats,
+                  launch multiplayer games, plan bonding activities, and co-write stories.
+                </p>
+              </div>
+
+              <div className="form-actions" style={{ alignItems: "flex-end" }}>
+                <label className="catchup-select-wrap">
+                  <span>Selected family</span>
+                  <select
+                    aria-label="Select family"
+                    value={selectedFamily.id}
+                    onChange={(e) => {
+                      setActiveFamilyId(e.target.value);
+                      setPendingQuestion(null);
+                      setDismissedProactiveKey(null);
+                    }}
+                  >
+                    {families.map((fam) => (
+                      <option key={fam.id} value={fam.id}>
+                        {fam.name} ({fam.member_count} members)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="button" className="button button-outline" onClick={() => setShowStories(true)}>
+                  <BookOpen size={14} aria-hidden="true" /> Stories
+                </button>
+                <button type="button" className="button button-outline" onClick={() => setShowPrefs(true)}>
+                  <SlidersHorizontal size={14} aria-hidden="true" /> Preferences
+                </button>
+              </div>
+            </div>
+
+            <div className="companion-launchers">
+              <button
+                type="button"
+                className="companion-launcher-card surface-3d"
+                onClick={() => sendQuestion("Create a fun group game for us.")}
+                disabled={askMutation.isPending}
               >
-                {families.map((fam) => (
-                  <option key={fam.id} value={fam.id}>
-                    {fam.name} ({fam.member_count} members)
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="button" className="button button-outline" onClick={() => setShowStories(true)}>
-              <BookOpen size={14} aria-hidden="true" /> Stories
-            </button>
-            <button type="button" className="button button-outline" onClick={() => setShowPrefs(true)}>
-              <SlidersHorizontal size={14} aria-hidden="true" /> Preferences
-            </button>
-          </div>
-        </div>
+                <Gamepad2 size={16} aria-hidden="true" />
+                <div>
+                  <strong>Launch a Game</strong>
+                  <span>AI-hosted multiplayer round</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                className="companion-launcher-card surface-3d"
+                onClick={() => sendQuestion("Catch me up on recent chats.")}
+                disabled={askMutation.isPending}
+              >
+                <Sparkles size={16} aria-hidden="true" />
+                <div>
+                  <strong>Quick Catch-Up</strong>
+                  <span>Decisions, plans &amp; tasks</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                className="companion-launcher-card surface-3d"
+                onClick={() => sendQuestion("Tell us a fun collaborative story.")}
+                disabled={askMutation.isPending}
+              >
+                <BookOpen size={16} aria-hidden="true" />
+                <div>
+                  <strong>Co-Write a Story</strong>
+                  <span>Interactive chapters &amp; twists</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                className="companion-launcher-card surface-3d"
+                onClick={() => sendQuestion("Suggest something fun for our group.")}
+                disabled={askMutation.isPending}
+              >
+                <CalendarPlus size={16} aria-hidden="true" />
+                <div>
+                  <strong>Bonding Activity</strong>
+                  <span>Ideas &amp; group voting</span>
+                </div>
+              </button>
+            </div>
 
-        <div className="suggested-questions" style={{ marginTop: 16, marginBottom: 0 }}>
-          {SUGGESTED_QUESTIONS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              className="question-chip"
-              onClick={() => setQuestionInput(q)}
-            >
-              {q}
-            </button>
-          ))}
+            <div className="suggested-questions" style={{ marginTop: 12, marginBottom: 0 }}>
+              {SUGGESTED_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className="question-chip"
+                  onClick={() => setQuestionInput(q)}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </header>
 
@@ -531,7 +638,13 @@ export function FamilyAssistantPage() {
             </div>
           ) : (
             turns.map((turn) => (
-              <div key={turn.id} className="assistant-turn">
+              <motion.div
+                key={turn.id}
+                className="assistant-turn"
+                initial={prefersReduced ? false : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.25 }}
+              >
                 <div className="assistant-msg-user">
                   <span>{turn.question}</span>
                 </div>
@@ -1108,7 +1221,7 @@ export function FamilyAssistantPage() {
                     )}
                   </div>
                 ) : null}
-              </div>
+              </motion.div>
             ))
           )}
 
@@ -1136,6 +1249,7 @@ export function FamilyAssistantPage() {
           />
           <VoiceMicRecorder
             disabled={askMutation.isPending}
+            onStatusChange={setVoiceStatus}
             onTranscribed={(text) => setQuestionInput((prev) => (prev ? `${prev} ${text}` : text))}
           />
           <button

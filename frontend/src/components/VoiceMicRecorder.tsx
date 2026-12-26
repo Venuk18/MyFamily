@@ -22,10 +22,15 @@ function pickSupportedMimeType(): string | undefined {
 type VoiceMicRecorderProps = {
   disabled?: boolean;
   onTranscribed: (text: string, detectedLanguage?: string | null) => void;
+  onStatusChange?: (status: "idle" | "recording" | "transcribing") => void;
 };
 
-export function VoiceMicRecorder({ disabled = false, onTranscribed }: VoiceMicRecorderProps) {
+export function VoiceMicRecorder({ disabled = false, onTranscribed, onStatusChange }: VoiceMicRecorderProps) {
   const [status, setStatus] = useState<"idle" | "recording" | "transcribing">("idle");
+
+  useEffect(() => {
+    onStatusChange?.(status);
+  }, [status, onStatusChange]);
   const [durationSec, setDurationSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [failedRecording, setFailedRecording] = useState<{ blob: Blob; duration: number } | null>(

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   ArrowLeft,
   Check,
@@ -41,13 +42,13 @@ import { supabase } from "../lib/supabase";
 import { useUiStore } from "../uiStore";
 
 const GAME_CATEGORIES = [
-  { value: "bonding_game", label: "Bonding Game" },
-  { value: "quick_game", label: "Quick Game" },
-  { value: "party_game", label: "Party & Icebreaker" },
-  { value: "creative_game", label: "Creative Challenge" },
-  { value: "word_memory_game", label: "Word, Riddle & Memory" },
-  { value: "strategy_prediction_game", label: "Strategy & Prediction" },
-  { value: "team_game", label: "Team Challenge" },
+  { value: "bonding_game", label: "Bonding Game", tagline: "Personal & warm group trivia" },
+  { value: "quick_game", label: "Quick Game", tagline: "Fast 10-min lightning rounds" },
+  { value: "party_game", label: "Party & Icebreaker", tagline: "Votes, nominations & laughs" },
+  { value: "creative_game", label: "Creative Challenge", tagline: "Pitches, slogans & twists" },
+  { value: "word_memory_game", label: "Word, Riddle & Memory", tagline: "Puzzles & shared memories" },
+  { value: "strategy_prediction_game", label: "Strategy & Prediction", tagline: "Guess what the group picks" },
+  { value: "team_game", label: "Team Challenge", tagline: "Collaborative group rounds" },
 ];
 
 const HOST_PERSONALITIES: { value: HostPersonality; label: string }[] = [
@@ -79,6 +80,7 @@ export function GamesPage() {
   const [localTimer, setLocalTimer] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [createKey, setCreateKey] = useState(() => `game-${Date.now()}`);
+  const prefersReduced = useReducedMotion();
 
   const familiesQuery = useQuery({ queryKey: ["families"], queryFn: listFamilies });
   const families = familiesQuery.data ?? [];
@@ -508,7 +510,13 @@ export function GamesPage() {
             answerMutation.isPending;
 
           return (
-          <div className="activities-sections">
+          <motion.div
+            key={`${q.id}-${game.round_phase}`}
+            className="activities-sections"
+            initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22 }}
+          >
             <section className="panel form-panel">
               <div className="panel-heading">
                 <div>
@@ -698,7 +706,7 @@ export function GamesPage() {
             </section>
 
             <LeaderboardSection scores={game.leaderboard} />
-          </div>
+          </motion.div>
           );
         })()}
 
@@ -774,6 +782,22 @@ export function GamesPage() {
       <section className="panel form-panel">
         <div className="panel-heading">
           <div><h3>Create a New Game</h3></div>
+        </div>
+        <div className="game-category-grid" role="group" aria-label="Explore game categories">
+          {GAME_CATEGORIES.map((c) => {
+            const active = category === c.value;
+            return (
+              <button
+                key={c.value}
+                type="button"
+                className={`game-category-card surface-3d ${active ? "game-category-active" : ""}`}
+                onClick={() => setCategory(c.value)}
+              >
+                <strong>{c.label}</strong>
+                <span>{c.tagline}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="form-row-2" style={{ marginTop: 12 }}>
           <label className="field">

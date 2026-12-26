@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { motion, useReducedMotion } from "framer-motion";
 import { BookOpen, Loader2, Sparkles, X } from "lucide-react";
 import { contributeToStory, listFamilyStories } from "../../lib/api";
 
@@ -12,6 +13,7 @@ type StoryLibraryPanelProps = {
 
 export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibraryPanelProps) {
   const queryClient = useQueryClient();
+  const prefersReduced = useReducedMotion();
   const storiesQuery = useQuery({
     queryKey: ["family-stories", familyId],
     queryFn: () => listFamilyStories(familyId),
@@ -104,7 +106,14 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
 
                 <div style={{ display: "grid", gap: 8 }}>
                   {selectedStory.chapters.map((ch) => (
-                    <div key={ch.id} className="proposal-card" style={{ borderLeftColor: ch.is_ai_generated ? "#61715d" : "#c8795e" }}>
+                    <motion.div
+                      key={ch.id}
+                      className="proposal-card surface-3d"
+                      style={{ borderLeftColor: ch.is_ai_generated ? "#61715d" : "#c8795e" }}
+                      initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.2 }}
+                    >
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, marginBottom: 4 }}>
                         <strong>Chapter {ch.chapter_number} · {ch.author_name}</strong>
                         <span>{ch.is_ai_generated ? "AI Storyteller" : "Member Contribution"}</span>
@@ -115,7 +124,7 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
                           <strong>Next twist idea:</strong> {ch.twist_prompt}
                         </p>
                       )}
-                    </div>
+                    </motion.div>
                   ))}
                 </div>
 
