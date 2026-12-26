@@ -133,3 +133,21 @@ class InviteParticipantsRequest(BaseModel):
 
 class RsvpUpdateRequest(BaseModel):
     rsvp_status: Literal["accepted", "declined"]
+
+
+class ActivityContributionCreateRequest(BaseModel):
+    contribution_type: Literal["idea", "vote", "completion", "note"] = "idea"
+    content: str = Field(min_length=1, max_length=1000)
+    option_key: str | None = Field(default=None, max_length=100)
+
+
+class ActivityContributionResponse(BaseModel):
+    id: str
+    activity_id: str
+    user_id: str
+    user_name: str
+    contribution_type: str
+    content: str
+    option_key: str | None = None
+    created_at: str
+

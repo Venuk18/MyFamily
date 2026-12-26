@@ -218,3 +218,74 @@ def test_invalid_ai_game_output_returns_502_without_db_write() -> None:
         assert len(fake.db["game_sessions"]) == 0
     finally:
         app.dependency_overrides.clear()
+
+
+def test_another_game_modification_and_persistent_proposal() -> None:
+    reset_assistant_rate_limit()
+    reset_proposal_store()
+    fake = ActivitiesFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        g1 = json.dumps(
+            {
+                "title": "Trivia Night",
+                "description": "Quick trivia",
+                "game_type": "trivia",
+                "instructions": ["Pick an answer"],
+                "rules": ["Be quick"],
+                "questions": [
+                    {
+                        "round_number": 1,
+                        "prompt": "Q1?",
+                        "response_type": "multiple_choice",
+                        "options": ["A", "B"],
+                        "correct_option_index": 0,
+                        "explanation": "A",
+                        "points": 100,
+                    }
+                ],
+            }
+        )
+        g2 = json.dumps(
+            {
+                "title": "Story Chain",
+                "description": "Build a funny story together",
+                "game_type": "creative_challenge",
+                "instructions": ["Add a sentence"],
+                "rules": ["Keep it fun"],
+                "questions": [
+                    {
+                        "round_number": 1,
+                        "prompt": "Start a funny trip story!",
+                        "response_type": "creative_response",
+                        "options": [],
+                        "explanation": "Great start!",
+                        "points": 100,
+                    }
+                ],
+            }
+        )
+        with patch(
+            "app.services.games_ai.call_sarvam_chat",
+            new=AsyncMock(side_effect=[(g1, "sarvam-105b-conversations"), (g2, "sarvam-105b-conversations")]),
+        ):
+            r1 = client.post(
+                "/api/v1/assistant/chat",
+                headers=_auth("token-owner"),
+                json={"family_id": "fam-1", "question": "Let's play a game"},
+            )
+            assert r1.status_code == 200
+            pid1 = r1.json()["proposal_id"]
+            assert len(fake.db["assistant_proposals"]) == 1
+
+            r2 = client.post(
+                "/api/v1/assistant/chat",
+                headers=_auth("token-owner"),
+                json={"family_id": "fam-1", "question": "Another game.", "proposal_id": pid1},
+            )
+            assert r2.status_code == 200
+            assert r2.json()["game_proposal"]["title"] == "Story Chain"
+            assert r2.json()["game_proposal"]["game_type"] == "creative_challenge"
+            assert len(fake.db["assistant_proposals"]) == 2
+    finally:
+        app.dependency_overrides.clear()

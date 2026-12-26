@@ -591,10 +591,17 @@ export function FamilyAssistantPage() {
                           </div>
                           <p className="muted-copy" style={{ fontSize: 12.5 }}>{gp.description}</p>
                           <div className="activity-meta-list" style={{ marginTop: 4 }}>
+                            {gp.game_type && <span>Type: {gp.game_type}</span>}
                             <span>Rounds: {gp.total_rounds}</span>
                             <span>Difficulty: {gp.difficulty}</span>
+                            {gp.estimated_duration_minutes && <span>~{gp.estimated_duration_minutes} min</span>}
                             <span>Questions ready: {gp.questions.length}</span>
                           </div>
+                          {gp.objective && (
+                            <p style={{ fontSize: 12, marginTop: 6 }}>
+                              <strong>Objective:</strong> {gp.objective}
+                            </p>
+                          )}
                           {gp.rules.length > 0 && (
                             <ul className="proposal-workflow">
                               {gp.rules.slice(0, 3).map((r, i) => <li key={i}>{r}</li>)}
@@ -651,14 +658,32 @@ export function FamilyAssistantPage() {
                                 Confirm &amp; Open Game Lobby
                               </button>
                               {turn.result.proposal_id && (
-                                <button
-                                  type="button"
-                                  className="button button-outline"
-                                  disabled={askMutation.isPending}
-                                  onClick={() => sendQuestion("Make it 7 rounds.", turn.result!.proposal_id)}
-                                >
-                                  7 Rounds
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    className="button button-outline"
+                                    disabled={askMutation.isPending}
+                                    onClick={() => sendQuestion("Another game.", turn.result!.proposal_id)}
+                                  >
+                                    Another Game
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="button button-outline"
+                                    disabled={askMutation.isPending}
+                                    onClick={() => sendQuestion("Make it harder.", turn.result!.proposal_id)}
+                                  >
+                                    Harder
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="button button-outline"
+                                    disabled={askMutation.isPending}
+                                    onClick={() => sendQuestion("Make it 7 rounds.", turn.result!.proposal_id)}
+                                  >
+                                    7 Rounds
+                                  </button>
+                                </>
                               )}
                               <button
                                 type="button"

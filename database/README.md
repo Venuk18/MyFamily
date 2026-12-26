@@ -28,3 +28,6 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
     `family_story_chapters` with RLS policies and Supabase Realtime.
 11. `migrations/011_preferences_and_proactive_intelligence.sql` — creates
     `member_experience_preferences` and `proactive_suggestion_events` with RLS.
+12. `migrations/012_interactive_experiences_v2.sql` — adds persistent
+    `assistant_proposals`, multi-mechanic `game_sessions`/`game_questions`/`game_answers`
+    extensions, and `activity_contributions` with RLS and Realtime.

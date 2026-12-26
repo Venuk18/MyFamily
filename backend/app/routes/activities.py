@@ -7,6 +7,8 @@ from supabase import Client
 
 from app.auth import AuthenticatedUser, get_current_user
 from app.schemas_activities import (
+    ActivityContributionCreateRequest,
+    ActivityContributionResponse,
     ActivityCreateRequest,
     ActivityParticipantResponse,
     ActivityResponse,
@@ -460,3 +462,144 @@ async def respond_to_activity_invitation(
             .execute()
         )
     return _hydrate_activities(supabase, [activity])[0]
+
+
+@router.get("/{activity_id}/contributions", response_model=list[ActivityContributionResponse])
+async def list_activity_contributions(
+    activity_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> list[ActivityContributionResponse]:
+    """List ideas, votes, notes, and completion entries for an authorized activity."""
+    _load_activity_and_require_member(supabase, activity_id, current_user.id)
+    try:
+        res = (
+            supabase.table("activity_contributions")
+            .select("*")
+            .eq("activity_id", activity_id)
+            .order("created_at")
+            .execute()
+        )
+    except APIError as exc:
+        code = getattr(exc, "code", None)
+        if code in ("PGRST204", "PGRST205", "42P01", "42703"):
+            return []
+        _handle_activity_db_error(exc)
+        return []
+
+    rows = res.data or []
+    user_ids = sorted({r["user_id"] for r in rows if r.get("user_id")})
+    profiles_map: dict[str, str] = {}
+    if user_ids:
+        prof_res = (
+            supabase.table("profiles")
+            .select("id, display_name, username")
+            .in_("id", user_ids)
+            .execute()
+        )
+        for p in prof_res.data or []:
+            profiles_map[p["id"]] = p.get("display_name") or p.get("username") or "Member"
+
+    return [
+        ActivityContributionResponse(
+            id=r["id"],
+            activity_id=r["activity_id"],
+            user_id=r["user_id"],
+            user_name=profiles_map.get(r["user_id"], "Member"),
+            contribution_type=r.get("contribution_type") or "idea",
+            content=r.get("content") or "",
+            option_key=r.get("option_key"),
+            created_at=str(r.get("created_at") or ""),
+        )
+        for r in rows
+    ]
+
+
+@router.post(
+    "/{activity_id}/contributions",
+    response_model=ActivityContributionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_activity_contribution(
+    activity_id: str,
+    payload: ActivityContributionCreateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> ActivityContributionResponse:
+    """Allow an authorized family member to contribute an idea, vote, note, or completion."""
+    activity, _ = _load_activity_and_require_member(supabase, activity_id, current_user.id)
+    if activity.get("status") == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot contribute to a cancelled activity.",
+        )
+
+    try:
+        ins = (
+            supabase.table("activity_contributions")
+            .insert(
+                {
+                    "activity_id": activity_id,
+                    "user_id": current_user.id,
+                    "contribution_type": payload.contribution_type,
+                    "content": payload.content.strip(),
+                    "option_key": payload.option_key.strip() if payload.option_key else None,
+                }
+            )
+            .execute()
+        )
+    except APIError as exc:
+        _handle_activity_db_error(exc)
+        raise
+
+    row = (ins.data or [{}])[0]
+    prof_res = (
+        supabase.table("profiles")
+        .select("display_name, username")
+        .eq("id", current_user.id)
+        .limit(1)
+        .execute()
+    )
+    user_name = "Member"
+    if prof_res.data:
+        user_name = (
+            prof_res.data[0].get("display_name")
+            or prof_res.data[0].get("username")
+            or "Member"
+        )
+
+    return ActivityContributionResponse(
+        id=row.get("id") or "",
+        activity_id=activity_id,
+        user_id=current_user.id,
+        user_name=user_name,
+        contribution_type=row.get("contribution_type") or payload.contribution_type,
+        content=row.get("content") or payload.content.strip(),
+        option_key=row.get("option_key"),
+        created_at=str(row.get("created_at") or datetime.now(timezone.utc).isoformat()),
+    )
+
+
+@router.post("/{activity_id}/complete", response_model=ActivityResponse)
+async def complete_family_activity(
+    activity_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> ActivityResponse:
+    """Mark an activity as completed (creator or family owner/admin only)."""
+    activity, membership = _load_activity_and_require_member(supabase, activity_id, current_user.id)
+    _require_creator_or_admin(activity, membership, current_user.id)
+    if activity.get("status") == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot complete a cancelled activity.",
+        )
+
+    upd = (
+        supabase.table("family_activities")
+        .update({"status": "completed"})
+        .eq("id", activity_id)
+        .execute()
+    )
+    updated_row = (upd.data or [activity])[0]
+    return _hydrate_activities(supabase, [updated_row])[0]

@@ -1,3 +1,5 @@
+import secrets
+import string
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -21,6 +23,10 @@ from app.schemas_games import (
     GameSubmitAnswerRequest,
     GeneratedGamePreview,
 )
+from app.services.assistant.preference_service import (
+    format_preferences_context,
+    get_member_preferences,
+)
 from app.services.games_ai import MAX_GAME_CONTEXT_MESSAGES, generate_who_knows_best_game
 from app.services.sarvam import (
     SarvamAPIError,
@@ -34,12 +40,17 @@ from app.supabase_client import get_supabase_admin
 router = APIRouter(prefix="/api/v1/games", tags=["games"])
 
 
+def _generate_session_code() -> str:
+    alphabet = string.ascii_uppercase + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(6))
+
+
 def _handle_game_db_error(exc: APIError) -> None:
     msg = str(exc)
     if "game_sessions" in msg or "PGRST205" in msg or "42P01" in msg:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Multiplayer game tables are not initialized. Apply migration 009_multiplayer_games.sql.",
+            detail="Multiplayer game tables are not initialized. Apply migrations 009 and 012.",
         ) from exc
     raise HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -85,6 +96,76 @@ def _load_profiles_map(supabase: Client, user_ids: list[str]) -> dict[str, dict]
         .execute()
     )
     return {p["id"]: p for p in (res.data or [])}
+
+
+def _compute_remaining_seconds(q_row: dict, is_paused: bool) -> int | None:
+    limit_sec = q_row.get("time_limit_seconds")
+    started_raw = q_row.get("round_started_at")
+    if not isinstance(limit_sec, int) or not started_raw:
+        return limit_sec if isinstance(limit_sec, int) else None
+    if is_paused:
+        return limit_sec
+    try:
+        started_dt = datetime.fromisoformat(str(started_raw).replace("Z", "+00:00"))
+        if started_dt.tzinfo is None:
+            started_dt = started_dt.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - started_dt).total_seconds()
+        return max(0, int(limit_sec - elapsed))
+    except ValueError:
+        return limit_sec
+
+
+def _build_host_announcement(
+    *,
+    session: dict,
+    players: list[GamePlayerResponse],
+    answered_user_ids: list[str],
+    winners: list[GameScoreResponse],
+) -> str:
+    personality = session.get("host_personality") or "energetic"
+    g_status = session.get("status") or "lobby"
+    r_phase = session.get("round_phase") or "lobby"
+    curr_round = int(session.get("current_round", 0))
+    total_rounds = int(session.get("total_rounds", 0))
+    min_players = int(session.get("min_players", 2))
+    joined = [p for p in players if p.status == "joined"]
+
+    if g_status == "cancelled":
+        return "This game session has been cancelled by the host."
+    if g_status == "completed":
+        if winners:
+            names = " & ".join(w.full_name for w in winners)
+            return f"Congratulations {names}! Victory with {winners[0].score} points!"
+        return "Game complete! Thanks for playing together."
+    if g_status == "lobby":
+        if len(joined) >= min_players:
+            ready_count = sum(1 for p in joined if p.is_ready)
+            if ready_count == len(joined):
+                return (
+                    "Everyone is here and ready! Let's begin!"
+                    if personality in ("energetic", "funny")
+                    else "All players are ready. The host may start Round 1."
+                )
+            return f"{len(joined)} players joined ({ready_count} ready). Host can start whenever ready!"
+        return f"Waiting in the lobby ({len(joined)}/{min_players} minimum players joined)."
+
+    if session.get("is_paused"):
+        return f"Round {curr_round} is paused by the host."
+
+    if r_phase == "question":
+        answered_set = set(answered_user_ids)
+        submitted = [p.full_name.split()[0] for p in joined if p.user_id in answered_set]
+        pending = [p.full_name.split()[0] for p in joined if p.user_id not in answered_set]
+        prefix = "Final round! Everything is still open. " if curr_round == total_rounds else f"Round {curr_round} is live! "
+        if submitted and pending:
+            return f"{prefix}{', '.join(submitted)} submitted. {', '.join(pending)} still thinking."
+        if submitted and not pending:
+            return f"{prefix}All {len(submitted)} players have submitted! Ready for the reveal."
+        return f"{prefix}Waiting for player submissions."
+
+    if r_phase == "reveal":
+        return f"Round {curr_round} complete! Check out the reveal and live standings."
+    return ""
 
 
 def _build_session_detail(
@@ -141,7 +222,6 @@ def _build_session_detail(
         for r in players_rows
     ]
 
-    # Sort leaderboard descending by score, then correct_count
     sorted_scores = sorted(
         scores_rows,
         key=lambda r: (-int(r.get("score", 0)), -int(r.get("correct_count", 0)), r["user_id"]),
@@ -165,6 +245,7 @@ def _build_session_detail(
 
     current_round = int(session.get("current_round", 0))
     round_phase = session.get("round_phase") or "lobby"
+    is_paused = bool(session.get("is_paused", False))
     current_q_row = next(
         (q for q in questions_rows if int(q["round_number"]) == current_round),
         None,
@@ -172,18 +253,29 @@ def _build_session_detail(
 
     current_question: GameQuestionPublicResponse | None = None
     my_answer_idx: int | None = None
+    my_response_text: str | None = None
+    my_target_user_id: str | None = None
     answered_user_ids: list[str] = []
     round_answers: list[GameAnswerRevealItem] = []
 
     if current_q_row is not None:
         reveal_allowed = round_phase in ("reveal", "completed")
+        raw_correct = current_q_row.get("correct_option_index")
         current_question = GameQuestionPublicResponse(
             id=current_q_row["id"],
             round_number=int(current_q_row["round_number"]),
+            round_title=current_q_row.get("round_title") or f"Round {current_q_row['round_number']}",
+            instructions=current_q_row.get("instructions") or "",
             prompt=current_q_row["prompt"],
+            response_type=current_q_row.get("response_type") or "multiple_choice",
             options=list(current_q_row.get("options") or []),
+            time_limit_seconds=current_q_row.get("time_limit_seconds"),
+            remaining_seconds=_compute_remaining_seconds(current_q_row, is_paused)
+            if round_phase == "question"
+            else None,
+            hint=current_q_row.get("hint"),
             points=int(current_q_row.get("points", 100)),
-            correct_option_index=int(current_q_row["correct_option_index"]) if reveal_allowed else None,
+            correct_option_index=int(raw_correct) if (reveal_allowed and raw_correct is not None) else None,
             explanation=(current_q_row.get("explanation") or "") if reveal_allowed else None,
         )
         ans_rows = (
@@ -197,18 +289,37 @@ def _build_session_detail(
         answered_user_ids = [a["user_id"] for a in ans_rows]
         for a in ans_rows:
             if a["user_id"] == current_user_id:
-                my_answer_idx = int(a["selected_option_index"])
+                my_answer_idx = a.get("selected_option_index")
+                my_response_text = a.get("response_text")
+                my_target_user_id = a.get("target_user_id")
         if reveal_allowed:
+            target_ids = [a["target_user_id"] for a in ans_rows if a.get("target_user_id")]
+            if target_ids:
+                profiles.update(_load_profiles_map(supabase, target_ids))
             round_answers = [
                 GameAnswerRevealItem(
                     user_id=a["user_id"],
                     full_name=(profiles.get(a["user_id"], {}).get("full_name") or "Member"),
-                    selected_option_index=int(a["selected_option_index"]),
-                    is_correct=bool(a["is_correct"]),
-                    points_awarded=int(a.get("points_awarded", 0)),
+                    selected_option_index=a.get("selected_option_index"),
+                    response_text=a.get("response_text"),
+                    target_user_id=a.get("target_user_id"),
+                    target_user_name=(
+                        profiles.get(a["target_user_id"], {}).get("full_name")
+                        if a.get("target_user_id")
+                        else None
+                    ),
+                    is_correct=bool(a.get("is_correct", False)),
+                    points_awarded=int(a.get("points_awarded", 0)) + int(a.get("bonus_points", 0)),
                 )
                 for a in ans_rows
             ]
+
+    host_announcement = _build_host_announcement(
+        session=session,
+        players=players,
+        answered_user_ids=answered_user_ids,
+        winners=winners,
+    )
 
     return GameSessionDetailResponse(
         id=sid,
@@ -217,13 +328,25 @@ def _build_session_detail(
         activity_id=session.get("activity_id"),
         title=session["title"],
         description=session.get("description") or "",
-        game_type=session.get("game_type") or "who_knows_best",
-        category=session.get("category") or "bonding_game",
+        game_type=session.get("game_type") or "custom_ai_game",
+        category=session.get("category") or "social_bonding",
         difficulty=session.get("difficulty") or "easy",
+        estimated_duration_minutes=int(session.get("estimated_duration_minutes") or 20),
+        min_players=int(session.get("min_players", 2)),
+        max_participants=int(session.get("max_participants") or 12),
+        participation_modes=list(session.get("participation_modes") or ["in_person", "remote", "hybrid"]),
+        objective=session.get("objective") or "",
+        winning_conditions=session.get("winning_conditions") or "",
+        scoring_model=session.get("scoring_model") or "points",
+        materials=list(session.get("materials") or []),
+        host_personality=session.get("host_personality") or "energetic",
+        visibility=session.get("visibility") or "family",
+        is_paused=is_paused,
+        session_code=session.get("session_code"),
+        host_announcement=host_announcement,
         instructions=list(session.get("instructions") or []),
         rules=list(session.get("rules") or []),
         total_rounds=int(session.get("total_rounds", len(questions_rows))),
-        min_players=int(session.get("min_players", 2)),
         current_round=current_round,
         round_phase=round_phase,
         status=session.get("status") or "lobby",
@@ -232,6 +355,8 @@ def _build_session_detail(
         players=players,
         current_question=current_question,
         my_answer_option_index=my_answer_idx,
+        my_response_text=my_response_text,
+        my_target_user_id=my_target_user_id,
         answered_user_ids=answered_user_ids,
         round_answers=round_answers,
         leaderboard=leaderboard,
@@ -245,7 +370,7 @@ async def generate_game_preview(
     current_user: AuthenticatedUser = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_admin),
 ) -> GeneratedGamePreview:
-    """Generate a personalized 'Who Knows the Group Best?' game preview without writing to DB."""
+    """Generate a varied, personalized multiplayer game preview without writing to DB."""
     _require_family_member(supabase, payload.family_id, current_user.id)
 
     fam_res = (
@@ -268,6 +393,28 @@ async def generate_game_preview(
     member_ids = [r["user_id"] for r in (members_res.data or [])]
     profiles = _load_profiles_map(supabase, member_ids)
     member_names = [p.get("full_name") or "Member" for p in profiles.values()]
+
+    # Anti-repetition: load recent game titles in this family
+    recent_titles = list(payload.avoid_titles)
+    try:
+        recent_rows = (
+            supabase.table("game_sessions")
+            .select("title")
+            .eq("family_id", payload.family_id)
+            .order("created_at", desc=True)
+            .limit(8)
+            .execute()
+            .data
+            or []
+        )
+        for r in recent_rows:
+            if r.get("title") and r["title"] not in recent_titles:
+                recent_titles.append(r["title"])
+    except APIError:
+        pass
+
+    prefs = get_member_preferences(supabase, user_id=current_user.id, family_id=payload.family_id)
+    prefs_summary = format_preferences_context(prefs)
 
     # Load only conversations in this family where current_user is a participant
     authorized_messages: list[CatchUpMessageInput] = []
@@ -332,7 +479,13 @@ async def generate_game_preview(
             category=payload.category,
             difficulty=payload.difficulty,
             rounds=payload.rounds,
+            estimated_duration_minutes=payload.estimated_duration_minutes,
+            participant_count=payload.participant_count,
+            host_personality=payload.host_personality,
             topic_hint=payload.topic_hint,
+            avoid_titles=recent_titles,
+            require_different_mechanic=payload.require_different_mechanic,
+            preferences_summary=prefs_summary,
         )
     except SarvamConfigError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
@@ -389,13 +542,18 @@ async def list_game_sessions(
                     family_id=s["family_id"],
                     title=s["title"],
                     description=s.get("description") or "",
-                    category=s.get("category") or "bonding_game",
+                    game_type=s.get("game_type") or "custom_ai_game",
+                    category=s.get("category") or "social_bonding",
                     difficulty=s.get("difficulty") or "easy",
+                    estimated_duration_minutes=int(s.get("estimated_duration_minutes") or 20),
+                    host_personality=s.get("host_personality") or "energetic",
                     total_rounds=int(s.get("total_rounds", 0)),
                     min_players=int(s.get("min_players", 2)),
+                    max_participants=int(s.get("max_participants") or 12),
                     current_round=int(s.get("current_round", 0)),
                     round_phase=s.get("round_phase") or "lobby",
                     status=s.get("status") or "lobby",
+                    session_code=s.get("session_code"),
                     created_by=s["created_by"],
                     created_at=s.get("created_at"),
                     joined_count=joined_count,
@@ -414,7 +572,7 @@ async def create_game_session(
     current_user: AuthenticatedUser = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_admin),
 ) -> GameSessionDetailResponse:
-    """Persist a confirmed multiplayer game session, questions, and initial player invitations."""
+    """Persist a confirmed multiplayer game session, multi-mechanic rounds, and player invitations."""
     _require_family_member(supabase, payload.family_id, current_user.id)
 
     try:
@@ -453,9 +611,19 @@ async def create_game_session(
             "created_by": current_user.id,
             "title": payload.title.strip(),
             "description": payload.description.strip(),
-            "game_type": "who_knows_best",
+            "game_type": payload.game_type,
             "category": payload.category,
             "difficulty": payload.difficulty,
+            "estimated_duration_minutes": payload.estimated_duration_minutes,
+            "max_participants": payload.max_participants,
+            "participation_modes": payload.participation_modes,
+            "objective": payload.objective,
+            "winning_conditions": payload.winning_conditions,
+            "scoring_model": payload.scoring_model,
+            "materials": payload.materials,
+            "host_personality": payload.host_personality,
+            "visibility": payload.visibility,
+            "session_code": _generate_session_code(),
             "instructions": payload.instructions,
             "rules": payload.rules,
             "total_rounds": len(payload.questions),
@@ -467,7 +635,22 @@ async def create_game_session(
         if payload.idempotency_key:
             session_insert["idempotency_key"] = payload.idempotency_key
 
-        created_session = supabase.table("game_sessions").insert(session_insert).execute().data[0]
+        try:
+            created_session = supabase.table("game_sessions").insert(session_insert).execute().data[0]
+        except APIError as exc:
+            msg = str(exc)
+            if "PGRST204" in msg or "42703" in msg:
+                # Backward-compatible fallback if migration 012 hasn't been applied yet
+                for col in (
+                    "estimated_duration_minutes", "max_participants", "participation_modes",
+                    "objective", "winning_conditions", "scoring_model", "materials",
+                    "host_personality", "visibility", "session_code",
+                ):
+                    session_insert.pop(col, None)
+                created_session = supabase.table("game_sessions").insert(session_insert).execute().data[0]
+            else:
+                raise
+
         sid = created_session["id"]
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -494,17 +677,30 @@ async def create_game_session(
                 ).execute()
 
         for idx, q in enumerate(payload.questions, start=1):
-            supabase.table("game_questions").insert(
-                {
-                    "session_id": sid,
-                    "round_number": idx,
-                    "prompt": q.prompt.strip(),
-                    "options": q.options,
-                    "correct_option_index": q.correct_option_index,
-                    "explanation": q.explanation.strip(),
-                    "points": q.points,
-                }
-            ).execute()
+            q_insert: dict[str, object] = {
+                "session_id": sid,
+                "round_number": idx,
+                "round_title": q.round_title or f"Round {idx}",
+                "instructions": q.instructions,
+                "prompt": q.prompt.strip(),
+                "response_type": q.response_type,
+                "options": q.options,
+                "correct_option_index": q.correct_option_index if q.correct_option_index is not None else 0,
+                "explanation": q.explanation.strip(),
+                "time_limit_seconds": q.time_limit_seconds,
+                "hint": q.hint,
+                "points": q.points,
+            }
+            try:
+                supabase.table("game_questions").insert(q_insert).execute()
+            except APIError as exc:
+                msg = str(exc)
+                if "PGRST204" in msg or "42703" in msg:
+                    for col in ("round_title", "instructions", "response_type", "time_limit_seconds", "hint"):
+                        q_insert.pop(col, None)
+                    supabase.table("game_questions").insert(q_insert).execute()
+                else:
+                    raise
 
         return _build_session_detail(supabase, created_session, current_user.id)
     except APIError as exc:
@@ -530,22 +726,45 @@ async def respond_to_game(
 ) -> GameSessionDetailResponse:
     """Allow an authorized family/group member to join or decline a game session."""
     session, _ = _load_session_and_require_member(supabase, session_id, current_user.id)
-    if session["status"] in ("completed", "cancelled"):
+    if session["status"] in ("completed", "cancelled", "expired"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot join or decline a completed or cancelled game.",
+            detail="Cannot join or decline a completed, cancelled, or expired game.",
         )
 
-    new_status = "joined" if payload.action == "join" else "declined"
-    now_iso = datetime.now(timezone.utc).isoformat()
     existing = (
         supabase.table("game_session_players")
-        .select("id")
+        .select("id, status")
         .eq("session_id", session_id)
         .eq("user_id", current_user.id)
         .limit(1)
         .execute()
     )
+
+    if payload.action == "join":
+        if session.get("visibility") == "invite_only" and not existing.data:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This game session is invite-only.",
+            )
+        joined_now = (
+            supabase.table("game_session_players")
+            .select("user_id")
+            .eq("session_id", session_id)
+            .eq("status", "joined")
+            .execute()
+            .data
+            or []
+        )
+        max_p = int(session.get("max_participants") or 12)
+        if not (existing.data and existing.data[0]["status"] == "joined") and len(joined_now) >= max_p:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"This game lobby is full ({max_p} players max).",
+            )
+
+    new_status = "joined" if payload.action == "join" else "declined"
+    now_iso = datetime.now(timezone.utc).isoformat()
     if existing.data:
         (
             supabase.table("game_session_players")
@@ -594,6 +813,23 @@ async def respond_to_game(
     return _build_session_detail(supabase, session, current_user.id)
 
 
+@router.post("/{session_id}/leave", response_model=GameSessionDetailResponse)
+async def leave_game_session(
+    session_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> GameSessionDetailResponse:
+    session, _ = _load_session_and_require_member(supabase, session_id, current_user.id)
+    (
+        supabase.table("game_session_players")
+        .update({"status": "declined", "is_ready": False})
+        .eq("session_id", session_id)
+        .eq("user_id", current_user.id)
+        .execute()
+    )
+    return _build_session_detail(supabase, session, current_user.id)
+
+
 @router.post("/{session_id}/ready", response_model=GameSessionDetailResponse)
 async def set_player_ready(
     session_id: str,
@@ -623,6 +859,19 @@ async def set_player_ready(
         .execute()
     )
     return _build_session_detail(supabase, session, current_user.id)
+
+
+def _stamp_round_started(supabase: Client, session_id: str, round_number: int) -> None:
+    try:
+        (
+            supabase.table("game_questions")
+            .update({"round_started_at": datetime.now(timezone.utc).isoformat()})
+            .eq("session_id", session_id)
+            .eq("round_number", round_number)
+            .execute()
+        )
+    except APIError:
+        pass
 
 
 @router.post("/{session_id}/start", response_model=GameSessionDetailResponse)
@@ -659,6 +908,31 @@ async def start_game_session(
         .execute()
         .data[0]
     )
+    _stamp_round_started(supabase, session_id, 1)
+    return _build_session_detail(supabase, updated, current_user.id)
+
+
+@router.post("/{session_id}/pause", response_model=GameSessionDetailResponse)
+async def toggle_pause_game(
+    session_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> GameSessionDetailResponse:
+    session, membership = _load_session_and_require_member(supabase, session_id, current_user.id)
+    _require_host_or_admin(session, membership, current_user.id)
+    if session["status"] != "active":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only active games can be paused.")
+    next_paused = not bool(session.get("is_paused", False))
+    try:
+        updated = (
+            supabase.table("game_sessions")
+            .update({"is_paused": next_paused})
+            .eq("id", session_id)
+            .execute()
+            .data[0]
+        )
+    except APIError:
+        updated = session
     return _build_session_detail(supabase, updated, current_user.id)
 
 
@@ -669,13 +943,15 @@ async def submit_game_answer(
     current_user: AuthenticatedUser = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_admin),
 ) -> GameSessionDetailResponse:
-    """Validate and score a player's answer strictly on the server."""
+    """Validate and score a player's multi-mechanic submission strictly on the server."""
     session, _ = _load_session_and_require_member(supabase, session_id, current_user.id)
     if session["status"] != "active" or session["round_phase"] != "question":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Answers can only be submitted during an active question phase.",
+            detail="Submissions are only accepted during an active question/challenge phase.",
         )
+    if session.get("is_paused"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Game is currently paused.")
 
     player_res = (
         supabase.table("game_session_players")
@@ -705,8 +981,10 @@ async def submit_game_answer(
             detail="Question does not match the active round.",
         )
     q = q_res.data[0]
+    rtype = q.get("response_type") or "multiple_choice"
     options = list(q.get("options") or [])
-    if payload.selected_option_index >= len(options):
+
+    if payload.selected_option_index is not None and options and payload.selected_option_index >= len(options):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Selected option index is out of range.",
@@ -726,21 +1004,55 @@ async def submit_game_answer(
             detail="You have already submitted an answer for this round.",
         )
 
-    is_correct = payload.selected_option_index == int(q["correct_option_index"])
-    points_awarded = int(q.get("points", 100)) if is_correct else 0
+    # Server-authoritative scoring by interaction mechanic
+    base_points = int(q.get("points", 100))
+    is_correct = False
+    points_awarded = 0
 
-    supabase.table("game_answers").insert(
-        {
-            "session_id": session_id,
-            "question_id": q["id"],
-            "user_id": current_user.id,
-            "selected_option_index": payload.selected_option_index,
-            "is_correct": is_correct,
-            "points_awarded": points_awarded,
-        }
-    ).execute()
+    if rtype in ("multiple_choice", "guessing", "prediction") and options:
+        if payload.selected_option_index is None:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Select an option.")
+        is_correct = payload.selected_option_index == int(q.get("correct_option_index") or 0)
+        if is_correct:
+            points_awarded = base_points
+            rem = _compute_remaining_seconds(q, False)
+            limit_s = q.get("time_limit_seconds")
+            if rem is not None and isinstance(limit_s, int) and limit_s > 0:
+                points_awarded += int(25 * (rem / limit_s))
+    elif rtype in ("voting", "player_nomination"):
+        is_correct = True
+        points_awarded = max(50, base_points // 2)
+    else:
+        # creative_response, text_response, sequential_contribution, secret_answer, team_submission
+        cleaned_text = (payload.response_text or "").strip()
+        if not cleaned_text and payload.selected_option_index is None:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Response text is required.")
+        is_correct = True
+        points_awarded = base_points
 
-    # Server-side score update
+    ans_insert: dict[str, object] = {
+        "session_id": session_id,
+        "question_id": q["id"],
+        "user_id": current_user.id,
+        "selected_option_index": payload.selected_option_index,
+        "response_text": payload.response_text.strip() if payload.response_text else None,
+        "target_user_id": payload.target_user_id,
+        "is_correct": is_correct,
+        "points_awarded": points_awarded,
+    }
+    try:
+        supabase.table("game_answers").insert(ans_insert).execute()
+    except APIError as exc:
+        msg = str(exc)
+        if "PGRST204" in msg or "42703" in msg:
+            for col in ("response_text", "target_user_id"):
+                ans_insert.pop(col, None)
+            if ans_insert["selected_option_index"] is None:
+                ans_insert["selected_option_index"] = 0
+            supabase.table("game_answers").insert(ans_insert).execute()
+        else:
+            raise
+
     score_res = (
         supabase.table("game_scores")
         .select("*")
@@ -824,6 +1136,8 @@ async def advance_to_next_round(
         .execute()
         .data[0]
     )
+    if updated.get("round_phase") == "question":
+        _stamp_round_started(supabase, session_id, int(updated["current_round"]))
     return _build_session_detail(supabase, updated, current_user.id)
 
 

@@ -3,10 +3,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Check,
+  Clock,
   Crown,
   Gamepad2,
   Loader2,
+  LogOut,
+  Pause,
   Play,
+  RefreshCw,
+  Send,
   Sparkles,
   Trophy,
   UsersRound,
@@ -20,6 +25,7 @@ import {
   createGameSession,
   generateGamePreview,
   getGameSession,
+  leaveGameSession,
   listFamilies,
   listFamilyMembers,
   listGameSessions,
@@ -28,16 +34,29 @@ import {
   setGamePlayerReady,
   startGameSession,
   submitGameAnswer,
+  togglePauseGame,
 } from "../lib/api";
-import type { GameDifficulty, GeneratedGamePreview } from "../lib/api";
+import type { GameDifficulty, GeneratedGamePreview, HostPersonality } from "../lib/api";
 import { supabase } from "../lib/supabase";
 import { useUiStore } from "../uiStore";
 
 const GAME_CATEGORIES = [
   { value: "bonding_game", label: "Bonding Game" },
   { value: "quick_game", label: "Quick Game" },
-  { value: "memory_activities", label: "Memory Trivia" },
-  { value: "group_challenges", label: "Group Challenge" },
+  { value: "party_game", label: "Party & Icebreaker" },
+  { value: "creative_game", label: "Creative Challenge" },
+  { value: "word_memory_game", label: "Word, Riddle & Memory" },
+  { value: "strategy_prediction_game", label: "Strategy & Prediction" },
+  { value: "team_game", label: "Team Challenge" },
+];
+
+const HOST_PERSONALITIES: { value: HostPersonality; label: string }[] = [
+  { value: "energetic", label: "Energetic Host" },
+  { value: "funny", label: "Funny & Playful" },
+  { value: "calm", label: "Calm & Family-Friendly" },
+  { value: "competitive", label: "Competitive Quizmaster" },
+  { value: "mystery", label: "Mystery Host" },
+  { value: "storytelling", label: "Storyteller Host" },
 ];
 
 export function GamesPage() {
@@ -51,9 +70,13 @@ export function GamesPage() {
   const [category, setCategory] = useState("bonding_game");
   const [difficulty, setDifficulty] = useState<GameDifficulty>("easy");
   const [rounds, setRounds] = useState(5);
+  const [hostPersonality, setHostPersonality] = useState<HostPersonality>("energetic");
   const [topicHint, setTopicHint] = useState("");
   const [preview, setPreview] = useState<GeneratedGamePreview | null>(null);
+  const [previousTitles, setPreviousTitles] = useState<string[]>([]);
   const [invitedIds, setInvitedIds] = useState<string[]>([]);
+  const [textAnswer, setTextAnswer] = useState("");
+  const [localTimer, setLocalTimer] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [createKey, setCreateKey] = useState(() => `game-${Date.now()}`);
 
@@ -119,17 +142,21 @@ export function GamesPage() {
   }, [sessionId, queryClient]);
 
   const generateMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (opts?: { requireDifferent?: boolean }) =>
       generateGamePreview({
         family_id: familyId!,
         category,
         difficulty,
         rounds,
         topic_hint: topicHint.trim() || null,
+        avoid_titles: previousTitles,
+        require_different_mechanic: opts?.requireDifferent ?? false,
+        host_personality: hostPersonality,
       }),
     onSuccess: (data) => {
       setFeedback(null);
       setPreview(data);
+      setPreviousTitles((prev) => (prev.includes(data.title) ? prev : [...prev, data.title].slice(-6)));
       const others = (membersQuery.data ?? []).filter((m) => m.user_id !== user?.id).map((m) => m.user_id);
       setInvitedIds(others);
     },
@@ -145,7 +172,16 @@ export function GamesPage() {
         title: preview!.title,
         description: preview!.description,
         category: preview!.category,
+        game_type: preview!.game_type,
         difficulty: preview!.difficulty,
+        estimated_duration_minutes: preview!.estimated_duration_minutes,
+        max_participants: preview!.max_participants,
+        participation_modes: preview!.participation_modes,
+        objective: preview!.objective,
+        winning_conditions: preview!.winning_conditions,
+        scoring_model: preview!.scoring_model,
+        materials: preview!.materials,
+        host_personality: preview!.host_personality ?? hostPersonality,
         instructions: preview!.instructions,
         rules: preview!.rules,
         questions: preview!.questions,
@@ -172,6 +208,22 @@ export function GamesPage() {
     },
   });
 
+  const leaveMutation = useMutation({
+    mutationFn: (sid: string) => leaveGameSession(sid),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["game-session", updated.id], updated);
+      queryClient.invalidateQueries({ queryKey: ["game-sessions", familyId] });
+      setFeedback({ type: "success", text: "You left the game lobby." });
+    },
+    onError: (err) => setFeedback({ type: "error", text: err instanceof Error ? err.message : "Could not leave game." }),
+  });
+
+  const pauseMutation = useMutation({
+    mutationFn: ({ sid, paused }: { sid: string; paused?: boolean }) => togglePauseGame(sid, paused),
+    onSuccess: (updated) => queryClient.setQueryData(["game-session", updated.id], updated),
+    onError: (err) => setFeedback({ type: "error", text: err instanceof Error ? err.message : "Could not toggle pause." }),
+  });
+
   const readyMutation = useMutation({
     mutationFn: ({ sid, isReady }: { sid: string; isReady: boolean }) => setGamePlayerReady(sid, isReady),
     onSuccess: (updated) => queryClient.setQueryData(["game-session", updated.id], updated),
@@ -184,8 +236,28 @@ export function GamesPage() {
   });
 
   const answerMutation = useMutation({
-    mutationFn: ({ sid, qid, idx }: { sid: string; qid: string; idx: number }) => submitGameAnswer(sid, qid, idx),
-    onSuccess: (updated) => queryClient.setQueryData(["game-session", updated.id], updated),
+    mutationFn: ({
+      sid,
+      qid,
+      idx,
+      text,
+      targetUserId,
+    }: {
+      sid: string;
+      qid: string;
+      idx?: number | null;
+      text?: string | null;
+      targetUserId?: string | null;
+    }) =>
+      submitGameAnswer(sid, qid, {
+        selected_option_index: idx ?? null,
+        response_text: text ?? null,
+        target_user_id: targetUserId ?? null,
+      }),
+    onSuccess: (updated) => {
+      setTextAnswer("");
+      queryClient.setQueryData(["game-session", updated.id], updated);
+    },
     onError: (err) => setFeedback({ type: "error", text: err instanceof Error ? err.message : "Could not submit answer." }),
   });
 
@@ -196,8 +268,27 @@ export function GamesPage() {
 
   const nextMutation = useMutation({
     mutationFn: (sid: string) => advanceGameRound(sid),
-    onSuccess: (updated) => queryClient.setQueryData(["game-session", updated.id], updated),
+    onSuccess: (updated) => {
+      setTextAnswer("");
+      queryClient.setQueryData(["game-session", updated.id], updated);
+    },
   });
+
+  const activeGame = sessionDetailQuery.data;
+
+  useEffect(() => {
+    if (!activeGame || activeGame.round_phase !== "question") {
+      setLocalTimer(null);
+      return;
+    }
+    const base = activeGame.remaining_seconds ?? activeGame.current_question?.time_limit_seconds ?? null;
+    setLocalTimer(base);
+    if (base === null || activeGame.is_paused) return;
+    const handle = window.setInterval(() => {
+      setLocalTimer((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
+    }, 1000);
+    return () => window.clearInterval(handle);
+  }, [activeGame?.id, activeGame?.current_round, activeGame?.round_phase, activeGame?.remaining_seconds, activeGame?.is_paused]);
 
   const cancelMutation = useMutation({
     mutationFn: (sid: string) => cancelGameSession(sid),
@@ -264,13 +355,26 @@ export function GamesPage() {
             </button>
             <h1>{game.title}</h1>
             <p className="welcome-subtitle">
-              {game.family_name} · {game.difficulty} · {game.total_rounds} rounds
+              {game.family_name} · {game.game_type || game.category} · {game.difficulty} · {game.total_rounds} rounds
             </p>
           </div>
-          <span className={`role-badge role-${game.status === "active" ? "admin" : "owner"}`}>
-            {game.status} · {game.round_phase}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {game.session_code && (
+              <span className="role-badge role-member" title="Room Code">
+                Code: {game.session_code}
+              </span>
+            )}
+            <span className={`role-badge role-${game.status === "active" ? "admin" : "owner"}`}>
+              {game.is_paused ? "paused" : game.status} · {game.round_phase}
+            </span>
+          </div>
         </div>
+
+        {game.host_announcement && (
+          <div className="status-banner status-info" style={{ marginBottom: 12 }}>
+            <Sparkles size={14} aria-hidden="true" /> <strong>AI Host:</strong> {game.host_announcement}
+          </div>
+        )}
 
         {feedback && (
           <div className={`status-banner ${feedback.type === "error" ? "status-error" : "status-success"}`} role="alert">
@@ -283,8 +387,14 @@ export function GamesPage() {
             <section className="panel form-panel">
               <div className="panel-heading">
                 <div><h3>Game Lobby</h3></div>
+                {game.estimated_duration_minutes && (
+                  <span className="muted-copy">~{game.estimated_duration_minutes} min</span>
+                )}
               </div>
               <p className="muted-copy" style={{ marginTop: 6 }}>{game.description}</p>
+              {game.objective && (
+                <p style={{ fontSize: 13, marginTop: 8 }}><strong>Objective:</strong> {game.objective}</p>
+              )}
               {game.rules.length > 0 && (
                 <div style={{ marginTop: 10 }}>
                   <strong style={{ fontSize: 12.5 }}>Rules</strong>
@@ -322,6 +432,16 @@ export function GamesPage() {
                     onClick={() => readyMutation.mutate({ sid: game.id, isReady: !myPlayer.is_ready })}
                   >
                     {myPlayer.is_ready ? "Mark Not Ready" : "Mark Ready"}
+                  </button>
+                )}
+                {myPlayer?.status === "joined" && !isHost && (
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    disabled={leaveMutation.isPending}
+                    onClick={() => leaveMutation.mutate(game.id)}
+                  >
+                    <LogOut size={14} aria-hidden="true" /> Leave Game
                   </button>
                 )}
                 {isHost && (
@@ -368,69 +488,165 @@ export function GamesPage() {
           </div>
         )}
 
-        {game.status === "active" && game.current_question && (
+        {game.status === "active" && game.current_question && (() => {
+          const q = game.current_question!;
+          const responseType = q.response_type ?? "multiple_choice";
+          const alreadyAnswered =
+            (game.my_answer_option_index !== null && game.my_answer_option_index !== undefined) ||
+            Boolean(game.my_response_text) ||
+            Boolean(game.my_target_user_id);
+          const isTextMechanic =
+            responseType === "creative_response" ||
+            responseType === "text_response" ||
+            responseType === "sequential_contribution";
+          const isNominationMechanic = responseType === "player_nomination";
+          const answerDisabled =
+            game.round_phase !== "question" ||
+            alreadyAnswered ||
+            Boolean(game.is_paused) ||
+            myPlayer?.status !== "joined" ||
+            answerMutation.isPending;
+
+          return (
           <div className="activities-sections">
             <section className="panel form-panel">
               <div className="panel-heading">
                 <div>
-                  <h3>Round {game.current_question.round_number} of {game.total_rounds}</h3>
+                  <h3>Round {q.round_number} of {game.total_rounds}</h3>
+                  <span className="muted-copy" style={{ fontSize: 12 }}>
+                    Mechanic: {responseType.replace(/_/g, " ")}
+                  </span>
                 </div>
-                <span className="role-badge role-owner">{game.current_question.points} pts</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {localTimer !== null && game.round_phase === "question" && (
+                    <span className="role-badge role-member" aria-label="Round timer">
+                      <Clock size={12} aria-hidden="true" /> {localTimer}s
+                    </span>
+                  )}
+                  <span className="role-badge role-owner">{q.points} pts</span>
+                </div>
               </div>
-              <p style={{ fontSize: 16, fontWeight: 600, marginTop: 10 }}>{game.current_question.prompt}</p>
+              <p style={{ fontSize: 16, fontWeight: 600, marginTop: 10 }}>{q.prompt}</p>
 
-              <div className="game-options-grid">
-                {game.current_question.options.map((opt, idx) => {
-                  const isSelected = game.my_answer_option_index === idx;
-                  const isCorrect =
-                    game.round_phase === "reveal" && game.current_question?.correct_option_index === idx;
-                  const isWrongSelected =
-                    game.round_phase === "reveal" && isSelected && game.current_question?.correct_option_index !== idx;
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      className={`game-option-btn ${isSelected ? "game-option-selected" : ""} ${
-                        isCorrect ? "game-option-correct" : ""
-                      } ${isWrongSelected ? "game-option-wrong" : ""}`}
-                      disabled={
-                        game.round_phase !== "question" ||
-                        game.my_answer_option_index !== null && game.my_answer_option_index !== undefined ||
-                        myPlayer?.status !== "joined" ||
-                        answerMutation.isPending
-                      }
-                      onClick={() =>
-                        answerMutation.mutate({
-                          sid: game.id,
-                          qid: game.current_question!.id,
-                          idx,
-                        })
-                      }
-                    >
-                      <span>{opt}</span>
-                      {isCorrect && <Check size={15} aria-hidden="true" />}
-                    </button>
-                  );
-                })}
-              </div>
+              {isTextMechanic ? (
+                <div style={{ marginTop: 12 }}>
+                  <textarea
+                    rows={3}
+                    placeholder="Write your creative response..."
+                    value={alreadyAnswered ? (game.my_response_text ?? "") : textAnswer}
+                    disabled={answerDisabled}
+                    onChange={(e) => setTextAnswer(e.target.value)}
+                    style={{ width: "100%", padding: 10, borderRadius: 10 }}
+                  />
+                  {!alreadyAnswered && (
+                    <div className="form-actions" style={{ marginTop: 10 }}>
+                      <button
+                        type="button"
+                        className="button button-dark"
+                        disabled={answerDisabled || !textAnswer.trim()}
+                        onClick={() =>
+                          answerMutation.mutate({
+                            sid: game.id,
+                            qid: q.id,
+                            text: textAnswer.trim(),
+                          })
+                        }
+                      >
+                        <Send size={14} aria-hidden="true" /> Submit Response
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : isNominationMechanic ? (
+                <div className="game-options-grid">
+                  {joinedPlayers.map((p) => {
+                    const isSelected = game.my_target_user_id === p.user_id;
+                    return (
+                      <button
+                        key={p.user_id}
+                        type="button"
+                        className={`game-option-btn ${isSelected ? "game-option-selected" : ""}`}
+                        disabled={answerDisabled}
+                        onClick={() =>
+                          answerMutation.mutate({
+                            sid: game.id,
+                            qid: q.id,
+                            targetUserId: p.user_id,
+                          })
+                        }
+                      >
+                        <span>{p.full_name}</span>
+                        {isSelected && <Check size={15} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="game-options-grid">
+                  {q.options.map((opt, idx) => {
+                    const isSelected = game.my_answer_option_index === idx;
+                    const isCorrect =
+                      game.round_phase === "reveal" &&
+                      q.correct_option_index !== null &&
+                      q.correct_option_index !== undefined &&
+                      q.correct_option_index === idx;
+                    const isWrongSelected =
+                      game.round_phase === "reveal" &&
+                      isSelected &&
+                      q.correct_option_index !== null &&
+                      q.correct_option_index !== undefined &&
+                      q.correct_option_index !== idx;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={`game-option-btn ${isSelected ? "game-option-selected" : ""} ${
+                          isCorrect ? "game-option-correct" : ""
+                        } ${isWrongSelected ? "game-option-wrong" : ""}`}
+                        disabled={answerDisabled}
+                        onClick={() =>
+                          answerMutation.mutate({
+                            sid: game.id,
+                            qid: q.id,
+                            idx,
+                          })
+                        }
+                      >
+                        <span>{opt}</span>
+                        {isCorrect && <Check size={15} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {game.round_phase === "question" && (
-                <div className="form-actions" style={{ marginTop: 14, justifyContent: "space-between" }}>
+                <div className="form-actions" style={{ marginTop: 14, justifyContent: "space-between", flexWrap: "wrap" }}>
                   <span className="muted-copy">
                     {game.answered_user_ids.length} of {joinedPlayers.length} players answered
-                    {game.my_answer_option_index !== null && game.my_answer_option_index !== undefined
-                      ? " · Answer locked!"
-                      : ""}
+                    {alreadyAnswered ? " · Answer locked!" : ""}
+                    {game.is_paused ? " · Paused" : ""}
                   </span>
                   {isHost && (
-                    <button
-                      type="button"
-                      className="button button-dark"
-                      disabled={revealMutation.isPending}
-                      onClick={() => revealMutation.mutate(game.id)}
-                    >
-                      Reveal Answer
-                    </button>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="button button-outline"
+                        disabled={pauseMutation.isPending}
+                        onClick={() => pauseMutation.mutate({ sid: game.id, paused: !game.is_paused })}
+                      >
+                        {game.is_paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
+                        {game.is_paused ? "Resume" : "Pause"}
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-dark"
+                        disabled={revealMutation.isPending}
+                        onClick={() => revealMutation.mutate(game.id)}
+                      >
+                        Reveal Answer
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -438,20 +654,31 @@ export function GamesPage() {
               {game.round_phase === "reveal" && (
                 <div className="game-reveal-box">
                   <strong>Answer Reveal</strong>
-                  {game.current_question.explanation && <p>{game.current_question.explanation}</p>}
+                  {q.explanation && <p>{q.explanation}</p>}
                   {game.round_answers.length > 0 && (
                     <div className="member-cards" style={{ marginTop: 8 }}>
-                      {game.round_answers.map((ans) => (
-                        <div key={ans.user_id} className="member-card-row">
-                          <div className="member-card-copy">
-                            <strong>{ans.full_name}</strong>
-                            <span>Picked: {game.current_question?.options[ans.selected_option_index]}</span>
+                      {game.round_answers.map((ans) => {
+                        const targetPlayer = ans.target_user_id
+                          ? game.players.find((pl) => pl.user_id === ans.target_user_id)?.full_name
+                          : null;
+                        const pickedLabel =
+                          ans.response_text ||
+                          (targetPlayer ? `Nominated: ${targetPlayer}` : null) ||
+                          (ans.selected_option_index !== null && ans.selected_option_index !== undefined
+                            ? `Picked: ${q.options[ans.selected_option_index]}`
+                            : "Submitted");
+                        return (
+                          <div key={ans.user_id} className="member-card-row">
+                            <div className="member-card-copy">
+                              <strong>{ans.full_name}</strong>
+                              <span>{pickedLabel}</span>
+                            </div>
+                            <span className={`role-badge role-${ans.points_awarded > 0 ? "admin" : "member"}`}>
+                              {ans.points_awarded > 0 ? `+${ans.points_awarded} pts` : "0 pts"}
+                            </span>
                           </div>
-                          <span className={`role-badge role-${ans.is_correct ? "admin" : "member"}`}>
-                            {ans.is_correct ? `+${ans.points_awarded} pts` : "0 pts"}
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                   {isHost && (
@@ -472,7 +699,8 @@ export function GamesPage() {
 
             <LeaderboardSection scores={game.leaderboard} />
           </div>
-        )}
+          );
+        })()}
 
         {game.status === "completed" && (
           <div className="activities-sections">
@@ -518,10 +746,10 @@ export function GamesPage() {
     <div className="activities-page">
       <div className="welcome-row">
         <div>
-          <div className="eyebrow"><span className="eyebrow-line" /> MULTIPLAYER BONDING GAME</div>
-          <h1>Who Knows the Group Best?</h1>
+          <div className="eyebrow"><span className="eyebrow-line" /> MULTIPLAYER EXPERIENCE STUDIO</div>
+          <h1>Group Games &amp; Challenges</h1>
           <p className="welcome-subtitle">
-            Generate an AI-personalized trivia game for {selectedFamily.name} and play live together.
+            Generate varied AI-hosted games, trivia, voting challenges, and creative rounds for {selectedFamily.name}.
           </p>
         </div>
         <select
@@ -575,10 +803,20 @@ export function GamesPage() {
             </select>
           </label>
           <label className="field">
+            <span>AI Host Personality</span>
+            <select value={hostPersonality} onChange={(e) => setHostPersonality(e.target.value as HostPersonality)}>
+              {HOST_PERSONALITIES.map((hp) => (
+                <option key={hp.value} value={hp.value}>{hp.label}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="form-row-2" style={{ marginTop: 10 }}>
+          <label className="field" style={{ gridColumn: "1 / -1" }}>
             <span>Topic hint (optional)</span>
             <input
               type="text"
-              placeholder="e.g. Travel memories, food favorites..."
+              placeholder="e.g. Travel memories, food favorites, mystery challenge..."
               value={topicHint}
               onChange={(e) => setTopicHint(e.target.value)}
             />
@@ -589,7 +827,7 @@ export function GamesPage() {
             type="button"
             className="button button-dark"
             disabled={generateMutation.isPending}
-            onClick={() => generateMutation.mutate()}
+            onClick={() => generateMutation.mutate({ requireDifferent: false })}
           >
             {generateMutation.isPending ? <Loader2 size={15} className="spin" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}
             {generateMutation.isPending ? "Generating..." : "Generate Game with AI"}
@@ -604,6 +842,18 @@ export function GamesPage() {
             <strong>Preview: {preview.title} ({preview.total_rounds} rounds · {preview.difficulty})</strong>
           </div>
           <p className="muted-copy">{preview.description}</p>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+            <span className="role-badge role-admin">{preview.game_type}</span>
+            {preview.estimated_duration_minutes && (
+              <span className="role-badge role-member">~{preview.estimated_duration_minutes} min</span>
+            )}
+            {preview.scoring_model && (
+              <span className="role-badge role-member">{preview.scoring_model}</span>
+            )}
+          </div>
+          {preview.objective && (
+            <p style={{ fontSize: 13, marginTop: 8 }}><strong>Objective:</strong> {preview.objective}</p>
+          )}
           {preview.rules.length > 0 && (
             <ul className="proposal-workflow">
               {preview.rules.map((r, i) => <li key={i}>{r}</li>)}
@@ -637,6 +887,14 @@ export function GamesPage() {
             >
               {createSessionMutation.isPending ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
               Create Game Lobby
+            </button>
+            <button
+              type="button"
+              className="button button-outline"
+              disabled={generateMutation.isPending}
+              onClick={() => generateMutation.mutate({ requireDifferent: true })}
+            >
+              <RefreshCw size={14} aria-hidden="true" /> Generate Another
             </button>
             <button type="button" className="button button-outline" onClick={() => setPreview(null)}>
               Discard Preview

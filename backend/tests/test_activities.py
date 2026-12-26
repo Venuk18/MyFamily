@@ -326,5 +326,30 @@ def test_visibility_invite_only_policy_and_post_creation_invitations() -> None:
             json={"rsvp_status": "accepted"},
         )
         assert acc_res.status_code == 200
+
+        # Authorized members can post interactive ideas/votes, outsiders cannot
+        c1 = client.post(
+            f"/api/v1/activities/{act_id}/contributions",
+            headers=_auth("token-member"),
+            json={"contribution_type": "idea", "content": "Let's bring board games!"},
+        )
+        assert c1.status_code == 201
+        assert c1.json()["contribution_type"] == "idea"
+
+        c_out = client.post(
+            f"/api/v1/activities/{act_id}/contributions",
+            headers=_auth("token-outsider"),
+            json={"contribution_type": "idea", "content": "Intruder idea"},
+        )
+        assert c_out.status_code == 403
+
+        list_c = client.get(f"/api/v1/activities/{act_id}/contributions", headers=_auth("token-owner"))
+        assert list_c.status_code == 200
+        assert len(list_c.json()) == 1
+
+        # Creator/owner can mark activity completed
+        comp_res = client.post(f"/api/v1/activities/{act_id}/complete", headers=_auth("token-owner"))
+        assert comp_res.status_code == 200
+        assert comp_res.json()["status"] == "completed"
     finally:
         app.dependency_overrides.clear()

@@ -221,3 +221,141 @@ def test_multiplayer_game_full_lifecycle_scoring_and_security() -> None:
         assert reconn.json()["winners"][0]["score"] == 250
     finally:
         app.dependency_overrides.clear()
+
+
+def test_multi_mechanic_voting_creative_pause_leave_and_anti_repetition() -> None:
+    fake = ActivitiesFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        # 1. Anti-repetition & multi-mechanic generation
+        second_game_json = json.dumps(
+            {
+                "title": "Family Pitch-Off",
+                "description": "Vote on wild ideas and pitch creative answers.",
+                "game_type": "voting_party",
+                "estimated_duration_minutes": 10,
+                "max_participants": 6,
+                "participation_modes": ["remote", "in_person"],
+                "objective": "Win votes and pitch the funniest ideas.",
+                "winning_conditions": "Highest total points after 2 rounds.",
+                "scoring_model": "100 pts per creative submission + majority vote bonus.",
+                "materials": [],
+                "host_personality": "funny",
+                "instructions": ["Vote or pitch your best idea."],
+                "rules": ["Keep it playful."],
+                "questions": [
+                    {
+                        "round_number": 1,
+                        "prompt": "Which weekend destination should win?",
+                        "response_type": "voting",
+                        "options": ["Coorg", "Goa", "Ooty"],
+                        "explanation": "Majority vote wins bonus points!",
+                        "points": 100,
+                        "time_limit_seconds": 30,
+                    },
+                    {
+                        "round_number": 2,
+                        "prompt": "Pitch a 5-word slogan for our next reunion.",
+                        "response_type": "creative_response",
+                        "options": [],
+                        "explanation": "Every creative pitch earns points!",
+                        "points": 120,
+                        "time_limit_seconds": 45,
+                    },
+                ],
+            }
+        )
+        with patch(
+            "app.services.games_ai.call_sarvam_chat",
+            new=AsyncMock(return_value=(second_game_json, "sarvam-105b-conversations")),
+        ):
+            gen_res = client.post(
+                "/api/v1/games/generate",
+                headers=_auth("token-owner"),
+                json={
+                    "family_id": "fam-1",
+                    "category": "party_game",
+                    "difficulty": "easy",
+                    "rounds": 2,
+                    "avoid_titles": ["Old Game"],
+                    "require_different_mechanic": True,
+                    "host_personality": "funny",
+                },
+            )
+        assert gen_res.status_code == 200
+        preview = gen_res.json()
+        assert preview["game_type"] == "voting_party"
+
+        # 2. Create lobby, test leave & rejoin
+        create_res = client.post(
+            "/api/v1/games",
+            headers=_auth("token-owner"),
+            json={
+                "family_id": "fam-1",
+                "title": preview["title"],
+                "description": preview["description"],
+                "category": "party_game",
+                "game_type": preview["game_type"],
+                "difficulty": "easy",
+                "host_personality": "funny",
+                "instructions": preview["instructions"],
+                "rules": preview["rules"],
+                "questions": preview["questions"],
+                "invited_user_ids": ["user-2"],
+                "min_players": 2,
+            },
+        )
+        assert create_res.status_code == 201
+        sid = create_res.json()["id"]
+        assert create_res.json()["session_code"]
+
+        # Member joins then leaves lobby, then rejoins
+        assert client.post(f"/api/v1/games/{sid}/respond", headers=_auth("token-member"), json={"action": "join"}).status_code == 200
+        leave_res = client.post(f"/api/v1/games/{sid}/leave", headers=_auth("token-member"))
+        assert leave_res.status_code == 200
+        assert len([p for p in leave_res.json()["players"] if p["status"] == "joined"]) == 1
+        assert client.post(f"/api/v1/games/{sid}/respond", headers=_auth("token-member"), json={"action": "join"}).status_code == 200
+
+        # Start & pause/resume
+        assert client.post(f"/api/v1/games/{sid}/start", headers=_auth("token-owner")).status_code == 200
+        paused_res = client.post(f"/api/v1/games/{sid}/pause", headers=_auth("token-owner"), json={"paused": True})
+        assert paused_res.status_code == 200
+        assert paused_res.json()["is_paused"] is True
+        resumed_res = client.post(f"/api/v1/games/{sid}/pause", headers=_auth("token-owner"), json={"paused": False})
+        assert resumed_res.status_code == 200
+        assert resumed_res.json()["is_paused"] is False
+
+        # Round 1: voting (both vote option 0 -> majority wins points)
+        q1 = resumed_res.json()["current_question"]
+        assert client.post(
+            f"/api/v1/games/{sid}/answer",
+            headers=_auth("token-owner"),
+            json={"question_id": q1["id"], "selected_option_index": 0},
+        ).status_code == 200
+        assert client.post(
+            f"/api/v1/games/{sid}/answer",
+            headers=_auth("token-member"),
+            json={"question_id": q1["id"], "selected_option_index": 0},
+        ).status_code == 200
+        rev1 = client.post(f"/api/v1/games/{sid}/reveal", headers=_auth("token-owner"))
+        assert rev1.status_code == 200
+        assert all(a["points_awarded"] == 50 for a in rev1.json()["round_answers"])
+
+        # Round 2: creative_response (text submission)
+        nxt = client.post(f"/api/v1/games/{sid}/next", headers=_auth("token-owner"))
+        q2 = nxt.json()["current_question"]
+        assert client.post(
+            f"/api/v1/games/{sid}/answer",
+            headers=_auth("token-owner"),
+            json={"question_id": q2["id"], "response_text": "Laughter, Chai, and Memories!"},
+        ).status_code == 200
+        assert client.post(
+            f"/api/v1/games/{sid}/answer",
+            headers=_auth("token-member"),
+            json={"question_id": q2["id"], "response_text": "Together Across Every Mile!"},
+        ).status_code == 200
+        rev2 = client.post(f"/api/v1/games/{sid}/reveal", headers=_auth("token-owner"))
+        assert rev2.status_code == 200
+        assert all(a["points_awarded"] == 120 for a in rev2.json()["round_answers"])
+    finally:
+        app.dependency_overrides.clear()

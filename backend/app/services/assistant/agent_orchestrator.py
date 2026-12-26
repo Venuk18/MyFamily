@@ -68,6 +68,7 @@ async def orchestrate_assistant_turn(
             proposal_id=payload.proposal_id,
             user_id=current_user.id,
             family_id=payload.family_id,
+            supabase=supabase,
         )
 
     plan = plan_experience(
@@ -133,6 +134,11 @@ async def orchestrate_assistant_turn(
         )
         rounds = plan.requested_rounds or (prev_game.total_rounds if prev_game else 5)
         difficulty = plan.requested_difficulty or (prev_game.difficulty if prev_game else "easy")
+        category = plan.requested_category or (prev_game.category if prev_game else "bonding_game")
+        participant_count = plan.requested_group_size or (
+            prev_game.max_participants if prev_game else None
+        )
+        avoid_titles = [prev_game.title] if prev_game and prev_game.title else []
         try:
             game_preview = await generate_who_knows_best_game(
                 family_id=ctx.family_id,
@@ -140,10 +146,13 @@ async def orchestrate_assistant_turn(
                 family_kind=ctx.family_kind,
                 member_names=ctx.member_names,
                 messages=ctx.messages,
-                category="bonding_game",
+                category=category,
                 difficulty=difficulty,
                 rounds=rounds,
                 topic_hint=payload.question,
+                avoid_titles=avoid_titles,
+                require_different_mechanic=plan.require_different_mechanic,
+                participant_count=participant_count,
             )
         except Exception as exc:
             raise _map_sarvam_http_error(exc) from exc
@@ -153,6 +162,7 @@ async def orchestrate_assistant_turn(
             family_id=ctx.family_id,
             experience_type="game",
             payload=game_preview,
+            supabase=supabase,
         )
         return AssistantChatResponse(
             family_id=ctx.family_id,
@@ -160,13 +170,13 @@ async def orchestrate_assistant_turn(
             question=payload.question,
             reply=(
                 f"I have a fun game ready for {ctx.family_name}: {game_preview.title} "
-                f"({game_preview.total_rounds} rounds, {game_preview.difficulty}). "
+                f"({game_preview.total_rounds} rounds, {game_preview.difficulty}, {game_preview.game_type}). "
                 "Would you like me to create the game lobby so everyone can join?"
             ),
             found_in_family_data=True,
             proposal_id=pid,
             game_proposal=game_preview,
-            suggested_followups=["Create it", "Make it 7 rounds", "Make it medium difficulty"],
+            suggested_followups=["Create it", "Try another game", "Make it harder"],
             intent=plan.intent,
             intent_confidence=plan.confidence,
             experience_type="game",
@@ -226,6 +236,7 @@ async def orchestrate_assistant_turn(
             family_id=ctx.family_id,
             experience_type="story",
             payload=story_prop,
+            supabase=supabase,
         )
         return AssistantChatResponse(
             family_id=ctx.family_id,
@@ -281,6 +292,7 @@ async def orchestrate_assistant_turn(
             family_id=ctx.family_id,
             experience_type="activity",
             payload=ans.activity_proposal,
+            supabase=supabase,
         )
         available_actions = ["confirm", "edit", "dismiss"]
         exec_status = "proposal_ready"
@@ -290,6 +302,7 @@ async def orchestrate_assistant_turn(
             family_id=ctx.family_id,
             experience_type="task",
             payload=ans.task_proposal,
+            supabase=supabase,
         )
         available_actions = ["confirm", "edit", "dismiss"]
         exec_status = "proposal_ready"

@@ -26,6 +26,8 @@ class ExperiencePlan:
     requested_group_size: int | None = None
     requested_rounds: int | None = None
     requested_difficulty: Literal["easy", "medium", "challenging"] | None = None
+    requested_category: str | None = None
+    require_different_mechanic: bool = False
     clarification_required: bool = False
     clarification_question: str | None = None
     requires_confirmation: bool = False
@@ -65,6 +67,38 @@ def _extract_difficulty(text: str) -> Literal["easy", "medium", "challenging"] |
     return None
 
 
+def _extract_game_category(text: str) -> str | None:
+    mapping = [
+        (("quick", "fast", "10 min", "15 min"), "quick_game"),
+        (("party", "icebreaker", "bored", "laugh"), "party_game"),
+        (("creative", "story", "imagine", "invent"), "creative_game"),
+        (("word", "riddle", "memory", "puzzle", "mystery"), "word_memory_game"),
+        (("strategy", "deduction", "predict", "bet"), "strategy_prediction_game"),
+        (("team", "collaborate", "together"), "team_game"),
+    ]
+    for keywords, cat in mapping:
+        if any(kw in text for kw in keywords):
+            return cat
+    return None
+
+
+def _wants_different_proposal(text: str) -> bool:
+    return any(
+        p in text
+        for p in (
+            "another one",
+            "another game",
+            "something different",
+            "something completely different",
+            "different game",
+            "different one",
+            "try another",
+            "next one",
+            "new game",
+        )
+    )
+
+
 def plan_experience(
     *,
     question: str,
@@ -76,6 +110,8 @@ def plan_experience(
     lowered = question.strip().lower().rstrip(".!?")
     rounds = _extract_rounds(lowered)
     difficulty = _extract_difficulty(lowered)
+    category_hint = _extract_game_category(lowered)
+    wants_different = _wants_different_proposal(lowered)
 
     if intent_info.clarification_required and intent_info.clarification_question:
         return ExperiencePlan(
@@ -99,11 +135,13 @@ def plan_experience(
             requires_confirmation=False,
         )
 
-    # Multi-turn modification of an existing proposal (e.g. "Make it 10 questions.")
+    # Multi-turn modification of an existing proposal (e.g. "Make it 10 questions.", "Another one")
     if has_active_proposal and (
         rounds is not None
         or difficulty is not None
-        or any(p in lowered for p in ("make it", "change it", "more interesting"))
+        or wants_different
+        or intent_info.requested_group_size is not None
+        or any(p in lowered for p in ("make it", "change it", "more interesting", "suitable for"))
     ):
         return ExperiencePlan(
             intent="followup",
@@ -113,6 +151,8 @@ def plan_experience(
             requested_group_size=intent_info.requested_group_size,
             requested_rounds=rounds,
             requested_difficulty=difficulty,
+            requested_category=category_hint,
+            require_different_mechanic=wants_different,
             requires_confirmation=True,
         )
 
@@ -125,6 +165,7 @@ def plan_experience(
             requested_group_size=intent_info.requested_group_size,
             requested_rounds=rounds or 5,
             requested_difficulty=difficulty or "easy",
+            requested_category=category_hint,
             requires_confirmation=True,
         )
 

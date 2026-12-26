@@ -133,7 +133,7 @@ describe("GamesPage", () => {
     });
 
     renderGames("/games");
-    expect(await screen.findByRole("heading", { name: /Who Knows the Group Best\?/i })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Group Games & Challenges/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Generate Game with AI/i }));
     expect(await screen.findByText(/Preview: Who Knows the Sharmas Best\?/i)).toBeInTheDocument();
@@ -228,9 +228,100 @@ describe("GamesPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Rajesh" }));
     await waitFor(() => {
-      expect(submitGameAnswerMock).toHaveBeenCalledWith("game-2", "q-1", 0);
+      expect(submitGameAnswerMock).toHaveBeenCalledWith("game-2", "q-1", {
+        selected_option_index: 0,
+        response_text: null,
+        target_user_id: null,
+      });
     });
     expect(await screen.findByText("Rajesh always brews coffee.")).toBeInTheDocument();
     expect(screen.getAllByText("100 pts").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("supports creative text response submission and Generate Another", async () => {
+    getGameSessionMock.mockResolvedValueOnce({
+      id: "game-3",
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      title: "Family Pitch-Off",
+      description: "Pitch funny slogans",
+      game_type: "creative_challenge",
+      category: "creative_game",
+      difficulty: "easy",
+      instructions: [],
+      rules: [],
+      total_rounds: 1,
+      min_players: 2,
+      current_round: 1,
+      round_phase: "question",
+      status: "active",
+      created_by: "u1",
+      host_announcement: "Let the creative pitches begin!",
+      players: [
+        { user_id: "u1", full_name: "Arjun Sharma", status: "joined", is_ready: true },
+        { user_id: "u2", full_name: "Priya Sharma", status: "joined", is_ready: true },
+      ],
+      current_question: {
+        id: "q-c1",
+        round_number: 1,
+        prompt: "Pitch a family motto!",
+        response_type: "creative_response",
+        options: [],
+        points: 120,
+      },
+      answered_user_ids: [],
+      round_answers: [],
+      leaderboard: [],
+      winners: [],
+    });
+
+    submitGameAnswerMock.mockResolvedValueOnce({
+      id: "game-3",
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      title: "Family Pitch-Off",
+      description: "Pitch funny slogans",
+      game_type: "creative_challenge",
+      category: "creative_game",
+      difficulty: "easy",
+      instructions: [],
+      rules: [],
+      total_rounds: 1,
+      min_players: 2,
+      current_round: 1,
+      round_phase: "question",
+      status: "active",
+      created_by: "u1",
+      players: [
+        { user_id: "u1", full_name: "Arjun Sharma", status: "joined", is_ready: true },
+        { user_id: "u2", full_name: "Priya Sharma", status: "joined", is_ready: true },
+      ],
+      current_question: {
+        id: "q-c1",
+        round_number: 1,
+        prompt: "Pitch a family motto!",
+        response_type: "creative_response",
+        options: [],
+        points: 120,
+      },
+      my_response_text: "Chai & Cheers!",
+      answered_user_ids: ["u1"],
+      round_answers: [],
+      leaderboard: [],
+      winners: [],
+    });
+
+    renderGames("/games/game-3");
+    expect(await screen.findByText(/Let the creative pitches begin!/i)).toBeInTheDocument();
+    const input = await screen.findByPlaceholderText(/Write your creative response/i);
+    fireEvent.change(input, { target: { value: "Chai & Cheers!" } });
+    fireEvent.click(screen.getByRole("button", { name: /Submit Response/i }));
+    await waitFor(() => {
+      expect(submitGameAnswerMock).toHaveBeenCalledWith("game-3", "q-c1", {
+        selected_option_index: null,
+        response_text: "Chai & Cheers!",
+        target_user_id: null,
+      });
+    });
   });
 });

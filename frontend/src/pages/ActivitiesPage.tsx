@@ -23,16 +23,19 @@ import {
 } from "../features/activities/activityMetadata";
 import type { DiscoveryCategory } from "../features/activities/activityMetadata";
 import {
+  addActivityContribution,
   cancelFamilyActivity,
+  completeFamilyActivity,
   createFamilyActivity,
   inviteActivityParticipants,
+  listActivityContributions,
   listFamilies,
   listFamilyActivities,
   listFamilyMembers,
   respondToActivityInvitation,
   updateFamilyActivity,
 } from "../lib/api";
-import type { ActivityCategory, ActivityRecord, ParticipationPolicy } from "../lib/api";
+import type { ActivityCategory, ActivityContributionType, ActivityRecord, ParticipationPolicy } from "../lib/api";
 import { supabase } from "../lib/supabase";
 import { useUiStore } from "../uiStore";
 
@@ -57,6 +60,8 @@ export function ActivitiesPage() {
   const [selectedActivity, setSelectedActivity] = useState<ActivityRecord | null>(null);
   const [inviteModalActivity, setInviteModalActivity] = useState<ActivityRecord | null>(null);
   const [inviteSelectionIds, setInviteSelectionIds] = useState<string[]>([]);
+  const [contributionType, setContributionType] = useState<ActivityContributionType>("idea");
+  const [contributionText, setContributionText] = useState("");
   const [lastCreatedActivity, setLastCreatedActivity] = useState<ActivityRecord | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [discoveryFilter, setDiscoveryFilter] = useState<DiscoveryCategory>("all");
@@ -211,6 +216,44 @@ export function ActivitiesPage() {
       setSelectedActivity(updated);
       setFeedback({ type: "success", text: "Activity cancelled." });
       await queryClient.invalidateQueries({ queryKey: ["family-activities", familyId] });
+    },
+  });
+
+  const completeMutation = useMutation({
+    mutationFn: (activityId: string) => completeFamilyActivity(activityId),
+    onSuccess: async (updated) => {
+      setSelectedActivity(updated);
+      setFeedback({ type: "success", text: "Activity marked as completed!" });
+      await queryClient.invalidateQueries({ queryKey: ["family-activities", familyId] });
+    },
+  });
+
+  const contributionsQuery = useQuery({
+    queryKey: ["activity-contributions", selectedActivity?.id],
+    queryFn: () => listActivityContributions(selectedActivity!.id),
+    enabled: Boolean(selectedActivity?.id),
+  });
+
+  const addContributionMutation = useMutation({
+    mutationFn: ({
+      activityId,
+      type,
+      content,
+    }: {
+      activityId: string;
+      type: ActivityContributionType;
+      content: string;
+    }) =>
+      addActivityContribution(activityId, {
+        contribution_type: type,
+        content,
+        option_key: type === "vote" ? content.toLowerCase().slice(0, 60) : null,
+      }),
+    onSuccess: async () => {
+      setContributionText("");
+      await queryClient.invalidateQueries({
+        queryKey: ["activity-contributions", selectedActivity?.id],
+      });
     },
   });
 
@@ -858,6 +901,63 @@ export function ActivitiesPage() {
                 </>
               )}
 
+              <h4>Interactive Ideas, Votes &amp; Updates ({contributionsQuery.data?.length ?? 0})</h4>
+              {selectedActivity.status !== "cancelled" && (
+                <form
+                  className="activity-contribution-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!contributionText.trim()) return;
+                    addContributionMutation.mutate({
+                      activityId: selectedActivity.id,
+                      type: contributionType,
+                      content: contributionText.trim(),
+                    });
+                  }}
+                >
+                  <select
+                    aria-label="Contribution type"
+                    value={contributionType}
+                    onChange={(e) => setContributionType(e.target.value as ActivityContributionType)}
+                  >
+                    <option value="idea">Idea</option>
+                    <option value="vote">Vote</option>
+                    <option value="note">Note</option>
+                    <option value="completion">Completion</option>
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Share an idea, vote, or update..."
+                    value={contributionText}
+                    onChange={(e) => setContributionText(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="button button-dark"
+                    disabled={!contributionText.trim() || addContributionMutation.isPending}
+                  >
+                    {addContributionMutation.isPending ? "Posting..." : "Post"}
+                  </button>
+                </form>
+              )}
+              {(contributionsQuery.data ?? []).length === 0 ? (
+                <p className="muted-copy" style={{ marginTop: 6 }}>
+                  No ideas or votes yet. Be the first to contribute!
+                </p>
+              ) : (
+                <div className="member-cards" style={{ marginTop: 8 }}>
+                  {(contributionsQuery.data ?? []).map((c) => (
+                    <div key={c.id} className="member-card-row">
+                      <div className="member-card-copy">
+                        <strong>{c.user_name}</strong>
+                        <span>{c.content}</span>
+                      </div>
+                      <span className="role-badge role-member">{c.contribution_type}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {(selectedActivity.created_by === user?.id ||
                 selectedFamily.role === "owner" ||
                 selectedFamily.role === "admin") &&
@@ -878,6 +978,16 @@ export function ActivitiesPage() {
                         onClick={() => confirmMutation.mutate(selectedActivity.id)}
                       >
                         Confirm Activity
+                      </button>
+                    )}
+                    {selectedActivity.status !== "completed" && (
+                      <button
+                        type="button"
+                        className="button button-dark"
+                        disabled={completeMutation.isPending}
+                        onClick={() => completeMutation.mutate(selectedActivity.id)}
+                      >
+                        Mark Completed
                       </button>
                     )}
                     <button

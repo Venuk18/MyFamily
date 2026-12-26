@@ -675,6 +675,51 @@ export function respondToActivityInvitation(
   );
 }
 
+export type ActivityContributionType = "idea" | "vote" | "completion" | "note";
+
+export type ActivityContribution = {
+  id: string;
+  activity_id: string;
+  user_id: string;
+  user_name: string;
+  contribution_type: ActivityContributionType;
+  content: string;
+  option_key?: string | null;
+  created_at: string;
+};
+
+export function listActivityContributions(activityId: string): Promise<ActivityContribution[]> {
+  return apiFetch<ActivityContribution[]>(
+    `/api/v1/activities/${encodeURIComponent(activityId)}/contributions`,
+  );
+}
+
+export function addActivityContribution(
+  activityId: string,
+  payload: {
+    contribution_type: ActivityContributionType;
+    content: string;
+    option_key?: string | null;
+  },
+): Promise<ActivityContribution> {
+  return apiFetch<ActivityContribution>(
+    `/api/v1/activities/${encodeURIComponent(activityId)}/contributions`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function completeFamilyActivity(activityId: string): Promise<ActivityRecord> {
+  return apiFetch<ActivityRecord>(
+    `/api/v1/activities/${encodeURIComponent(activityId)}/complete`,
+    {
+      method: "POST",
+    },
+  );
+}
+
 
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
 export type TaskStatus = "pending" | "in_progress" | "completed" | "cancelled";
@@ -823,14 +868,27 @@ export type GameDifficulty = "easy" | "medium" | "challenging";
 export type GameStatus = "lobby" | "active" | "completed" | "cancelled";
 export type RoundPhase = "lobby" | "question" | "reveal" | "completed" | "cancelled";
 export type PlayerJoinStatus = "pending" | "joined" | "declined";
+export type HostPersonality = "energetic" | "funny" | "calm" | "competitive" | "mystery" | "storytelling";
+export type GameResponseType =
+  | "multiple_choice"
+  | "voting"
+  | "player_nomination"
+  | "creative_response"
+  | "text_response"
+  | "prediction"
+  | "guessing"
+  | "sequential_contribution"
+  | "timed_response";
 
 export type GeneratedGameQuestion = {
   round_number: number;
   prompt: string;
+  response_type?: GameResponseType;
   options: string[];
-  correct_option_index: number;
+  correct_option_index?: number | null;
   explanation: string;
   points: number;
+  time_limit_seconds?: number;
 };
 
 export type GeneratedGamePreview = {
@@ -841,6 +899,14 @@ export type GeneratedGamePreview = {
   game_type: string;
   category: string;
   difficulty: GameDifficulty;
+  estimated_duration_minutes?: number;
+  max_participants?: number;
+  participation_modes?: string[];
+  objective?: string;
+  winning_conditions?: string;
+  scoring_model?: string;
+  materials?: string[];
+  host_personality?: HostPersonality;
   instructions: string[];
   rules: string[];
   total_rounds: number;
@@ -861,8 +927,10 @@ export type GameQuestionPublic = {
   id: string;
   round_number: number;
   prompt: string;
+  response_type?: GameResponseType;
   options: string[];
   points: number;
+  time_limit_seconds?: number;
   correct_option_index?: number | null;
   explanation?: string | null;
 };
@@ -870,7 +938,9 @@ export type GameQuestionPublic = {
 export type GameAnswerReveal = {
   user_id: string;
   full_name: string;
-  selected_option_index: number;
+  selected_option_index?: number | null;
+  response_text?: string | null;
+  target_user_id?: string | null;
   is_correct: boolean;
   points_awarded: number;
 };
@@ -889,13 +959,17 @@ export type GameSessionSummary = {
   family_id: string;
   title: string;
   description: string;
+  game_type?: string;
   category: string;
   difficulty: GameDifficulty;
+  estimated_duration_minutes?: number;
   total_rounds: number;
   min_players: number;
   current_round: number;
   round_phase: RoundPhase;
   status: GameStatus;
+  is_paused?: boolean;
+  session_code?: string | null;
   created_by: string;
   created_at?: string | null;
   joined_count: number;
@@ -913,6 +987,18 @@ export type GameSessionDetail = {
   game_type: string;
   category: string;
   difficulty: GameDifficulty;
+  estimated_duration_minutes?: number;
+  max_participants?: number;
+  participation_modes?: string[];
+  objective?: string;
+  winning_conditions?: string;
+  scoring_model?: string;
+  materials?: string[];
+  host_personality?: HostPersonality;
+  host_announcement?: string | null;
+  session_code?: string | null;
+  is_paused?: boolean;
+  remaining_seconds?: number | null;
   instructions: string[];
   rules: string[];
   total_rounds: number;
@@ -925,6 +1011,8 @@ export type GameSessionDetail = {
   players: GamePlayer[];
   current_question?: GameQuestionPublic | null;
   my_answer_option_index?: number | null;
+  my_response_text?: string | null;
+  my_target_user_id?: string | null;
   answered_user_ids: string[];
   round_answers: GameAnswerReveal[];
   leaderboard: GameScore[];
@@ -937,6 +1025,11 @@ export function generateGamePreview(payload: {
   difficulty?: GameDifficulty;
   rounds?: number;
   topic_hint?: string | null;
+  avoid_titles?: string[];
+  require_different_mechanic?: boolean;
+  estimated_duration_minutes?: number | null;
+  participant_count?: number | null;
+  host_personality?: HostPersonality;
 }): Promise<GeneratedGamePreview> {
   return apiFetch<GeneratedGamePreview>("/api/v1/games/generate", {
     method: "POST",
@@ -953,7 +1046,16 @@ export function createGameSession(payload: {
   title: string;
   description: string;
   category: string;
+  game_type?: string;
   difficulty: GameDifficulty;
+  estimated_duration_minutes?: number;
+  max_participants?: number;
+  participation_modes?: string[];
+  objective?: string;
+  winning_conditions?: string;
+  scoring_model?: string;
+  materials?: string[];
+  host_personality?: HostPersonality;
   instructions: string[];
   rules: string[];
   questions: GeneratedGameQuestion[];
@@ -983,6 +1085,19 @@ export function respondToGame(
   });
 }
 
+export function leaveGameSession(sessionId: string): Promise<GameSessionDetail> {
+  return apiFetch<GameSessionDetail>(`/api/v1/games/${encodeURIComponent(sessionId)}/leave`, {
+    method: "POST",
+  });
+}
+
+export function togglePauseGame(sessionId: string, paused?: boolean): Promise<GameSessionDetail> {
+  return apiFetch<GameSessionDetail>(`/api/v1/games/${encodeURIComponent(sessionId)}/pause`, {
+    method: "POST",
+    body: JSON.stringify(paused === undefined ? {} : { paused }),
+  });
+}
+
 export function setGamePlayerReady(sessionId: string, isReady: boolean): Promise<GameSessionDetail> {
   return apiFetch<GameSessionDetail>(`/api/v1/games/${encodeURIComponent(sessionId)}/ready`, {
     method: "POST",
@@ -999,11 +1114,21 @@ export function startGameSession(sessionId: string): Promise<GameSessionDetail> 
 export function submitGameAnswer(
   sessionId: string,
   questionId: string,
-  selectedOptionIndex: number,
+  payload:
+    | number
+    | {
+        selected_option_index?: number | null;
+        response_text?: string | null;
+        target_user_id?: string | null;
+      },
 ): Promise<GameSessionDetail> {
+  const body =
+    typeof payload === "number"
+      ? { question_id: questionId, selected_option_index: payload }
+      : { question_id: questionId, ...payload };
   return apiFetch<GameSessionDetail>(`/api/v1/games/${encodeURIComponent(sessionId)}/answer`, {
     method: "POST",
-    body: JSON.stringify({ question_id: questionId, selected_option_index: selectedOptionIndex }),
+    body: JSON.stringify(body),
   });
 }
 
