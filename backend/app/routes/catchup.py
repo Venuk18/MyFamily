@@ -7,7 +7,12 @@ from app.schemas_catchup import (
     CatchUpSummaryResponse,
 )
 from app.services.catchup import answer_catchup_question, generate_catchup_summary
-from app.services.sarvam import SarvamAPIError, SarvamConfigError, SarvamTimeoutError
+from app.services.sarvam import (
+    SarvamAPIError,
+    SarvamConfigError,
+    SarvamRateLimitError,
+    SarvamTimeoutError,
+)
 
 router = APIRouter(prefix="/api/v1/catchup", tags=["catchup"])
 
@@ -15,6 +20,8 @@ router = APIRouter(prefix="/api/v1/catchup", tags=["catchup"])
 def _handle_sarvam_error(exc: Exception) -> HTTPException:
     if isinstance(exc, SarvamConfigError):
         return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    if isinstance(exc, SarvamRateLimitError):
+        return HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
     if isinstance(exc, SarvamTimeoutError):
         return HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc))
     if isinstance(exc, SarvamAPIError):
@@ -32,7 +39,7 @@ async def catchup_summary(payload: CatchUpSummaryRequest) -> CatchUpSummaryRespo
         )
     try:
         return await generate_catchup_summary(payload)
-    except (SarvamConfigError, SarvamTimeoutError, SarvamAPIError) as exc:
+    except (SarvamConfigError, SarvamRateLimitError, SarvamTimeoutError, SarvamAPIError) as exc:
         raise _handle_sarvam_error(exc) from exc
 
 
@@ -46,5 +53,5 @@ async def catchup_ask(payload: CatchUpAskRequest) -> CatchUpAskResponse:
         )
     try:
         return await answer_catchup_question(payload)
-    except (SarvamConfigError, SarvamTimeoutError, SarvamAPIError) as exc:
+    except (SarvamConfigError, SarvamRateLimitError, SarvamTimeoutError, SarvamAPIError) as exc:
         raise _handle_sarvam_error(exc) from exc

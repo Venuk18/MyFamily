@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Loader2, UsersRound } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { createFamily } from "../lib/api";
+import type { GroupKind } from "../lib/api";
 import { useUiStore } from "../uiStore";
 
 export function CreateFamilyPage() {
@@ -12,6 +13,7 @@ export function CreateFamilyPage() {
   const setActiveFamilyId = useUiStore((state) => state.setActiveFamilyId);
 
   const [name, setName] = useState("");
+  const [kind, setKind] = useState<GroupKind>("family");
   const [description, setDescription] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -20,6 +22,7 @@ export function CreateFamilyPage() {
     mutationFn: () =>
       createFamily({
         name: name.trim(),
+        kind,
         description: description.trim(),
         image_url: imageUrl.trim() || null,
       }),
@@ -60,7 +63,15 @@ export function CreateFamilyPage() {
 
         <form className="auth-form" onSubmit={handleSubmit}>
           <label className="field">
-            <span>Family name</span>
+            <span>Group type</span>
+            <select value={kind} onChange={(e) => setKind(e.target.value as GroupKind)} disabled={mutation.isPending}>
+              <option value="family">Family Group</option>
+              <option value="friends">Friends Group</option>
+            </select>
+          </label>
+
+          <label className="field">
+            <span>Group name</span>
             <input
               type="text"
               required

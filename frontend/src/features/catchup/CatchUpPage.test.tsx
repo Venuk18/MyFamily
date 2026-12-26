@@ -92,4 +92,42 @@ describe("CatchUpPage", () => {
     expect(screen.getByText(/Sarvam AI timed out/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
   });
+
+  it("navigates to chat and highlights message when clicking a source reference", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            mode: "quick",
+            conversation_id: "main-family",
+            conversation_title: "Main Family Group",
+            analyzed_message_count: 8,
+            headline: "Decision Confirmed",
+            summary: "Sunday Jan 4 at 1 PM.",
+            topics: [],
+            decisions: [
+              {
+                text: "Sunday, January 4 at 1:00 PM at home.",
+                source_message_ids: ["mf-5"],
+              },
+            ],
+            upcoming_events: [],
+            announcements: [],
+            tasks_for_user: [],
+            questions_for_user: [],
+            model_used: "sarvam-105b-conversations",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+
+    renderCatchUp();
+    const refBtn = await screen.findByRole("button", { name: /Rajesh \(Dad\):/i });
+    refBtn.click();
+
+    const { useChatStore } = await import("../../store/chatStore");
+    expect(useChatStore.getState().highlightedMessageId).toBe("mf-5");
+  });
 });

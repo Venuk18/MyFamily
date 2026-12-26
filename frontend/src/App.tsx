@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowDownLeft,
   ArrowRight,
   CalendarDays,
   ChevronDown,
@@ -19,12 +18,14 @@ import {
   Search,
   Settings2,
   Sparkles,
+  Users,
   UsersRound,
   X,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { DevAccountSwitcher } from "./components/DevAccountSwitcher";
 import { useAuth } from "./context/AuthContext";
 import {
   CURRENT_DEMO_USER_ID,
@@ -34,15 +35,18 @@ import {
 } from "./data/demoFamily";
 import { CatchUpPage } from "./features/catchup/CatchUpPage";
 import { ChatPage } from "./features/chat/ChatPage";
-import { getMyProfile, listFamilies, listFamilyMembers } from "./lib/api";
-import type { Family, FamilyMember, Profile } from "./lib/api";
+import { getMyProfile, listFamilies, listFamilyMembers, listMyConversations } from "./lib/api";
+import type { Family, Profile } from "./lib/api";
 import { CreateFamilyPage } from "./pages/CreateFamilyPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { FamilyMembersPage } from "./pages/FamilyMembersPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
+import { HomePage } from "./pages/HomePage";
 import { JoinFamilyPage } from "./pages/JoinFamilyPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProfilePage } from "./pages/ProfilePage";
+import { RealCatchUpPage } from "./pages/RealCatchUpPage";
+import { RealChatPage } from "./pages/RealChatPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { useChatStore } from "./store/chatStore";
@@ -57,11 +61,13 @@ type HealthResponse = {
 };
 
 const realNavigation = [
-  { label: "Home", path: "/", icon: Home },
-  { label: "Family Members", path: "/members", icon: UsersRound },
-  { label: "Create Family", path: "/families/new", icon: Plus },
-  { label: "Profile", path: "/profile", icon: Settings2 },
-  { label: "Explore Demo", path: "/demo", icon: Sparkles, accent: true },
+  { label: "Dashboard", path: "/", icon: Home },
+  { label: "Messages", path: "/chat", icon: MessageCircle, showUnread: true },
+  { label: "Catch-Up AI", path: "/catch-up", icon: Sparkles, accent: true },
+  { label: "Groups & Members", path: "/members", icon: UsersRound },
+  { label: "Create Group", path: "/families/new", icon: Plus },
+  { label: "Settings", path: "/profile", icon: Settings2 },
+  { label: "Explore Demo", path: "/demo", icon: Users },
 ];
 
 const demoNavigation = [
@@ -98,8 +104,8 @@ function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
-      <Route path="/register" element={user ? <Navigate to="/" replace /> : <RegisterPage />} />
+      <Route path="/login" element={user ? <Navigate to="/" replace /> : <><LoginPage /><DevAccountSwitcher /></>} />
+      <Route path="/register" element={user ? <Navigate to="/" replace /> : <><RegisterPage /><DevAccountSwitcher /></>} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
@@ -122,7 +128,7 @@ function App() {
         }
       />
 
-      {/* Protected Real User Routes */}
+      {/* Public Landing Page at / when unauthenticated, Real App when authenticated */}
       <Route
         path="/*"
         element={
@@ -130,12 +136,19 @@ function App() {
             <AuthenticatedShell>
               <Routes>
                 <Route path="/" element={<RealDashboard />} />
+                <Route path="/chat" element={<RealChatPage />} />
+                <Route path="/catch-up" element={<RealCatchUpPage />} />
                 <Route path="/members" element={<FamilyMembersPage />} />
                 <Route path="/families/new" element={<CreateFamilyPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
-                <Route path="*" element={<RealFuturePage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </AuthenticatedShell>
+          ) : location.pathname === "/" ? (
+            <>
+              <HomePage />
+              <DevAccountSwitcher />
+            </>
           ) : (
             <Navigate
               to={`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`}
@@ -169,6 +182,12 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
     queryFn: listFamilies,
   });
 
+  const conversationsQuery = useQuery({
+    queryKey: ["real-conversations"],
+    queryFn: listMyConversations,
+  });
+
+  const totalUnread = (conversationsQuery.data ?? []).reduce((sum, c) => sum + c.unread_count, 0);
   const families = familiesQuery.data ?? [];
   const activeFamily: Family | null =
     families.find((f) => f.id === activeFamilyId) ?? families[0] ?? null;
@@ -201,7 +220,7 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
 
   const routeLabel =
     realNavigation.find((item) => item.path === location.pathname)?.label ??
-    (location.pathname === "/join" ? "Join Family" : "Your space");
+    (location.pathname === "/join" ? "Join Group" : "Workspace");
 
   async function handleSignOut() {
     await signOut();
@@ -240,8 +259,12 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
               {(activeFamily?.name ?? "M").charAt(0).toUpperCase()}
             </div>
             <span className="family-switcher-copy">
-              <strong>{activeFamily ? activeFamily.name : "No family yet"}</strong>
-              <small>{activeFamily ? `${activeFamily.role} · ${activeFamily.member_count} members` : "Create or join"}</small>
+              <strong>{activeFamily ? activeFamily.name : "No group yet"}</strong>
+              <small>
+                {activeFamily
+                  ? `${activeFamily.kind === "friends" ? "Friends" : "Family"} · ${activeFamily.member_count} members`
+                  : "Create or join"}
+              </small>
             </span>
             <ChevronDown size={16} />
           </button>
@@ -259,11 +282,11 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
                   }}
                 >
                   <span>{fam.name}</span>
-                  <small>{fam.role}</small>
+                  <small>{fam.kind === "friends" ? "friends" : "family"}</small>
                 </button>
               ))}
               <Link to="/families/new" className="switcher-action">
-                <Plus size={14} /> Create a family
+                <Plus size={14} /> Create a group
               </Link>
               <Link to="/join" className="switcher-action">
                 <UsersRound size={14} /> Join with invite
@@ -274,7 +297,7 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
 
         <div className="sidebar-label">YOUR SPACE</div>
         <nav className="main-nav" aria-label="Main navigation">
-          {realNavigation.map(({ label, path, icon: Icon, accent }) => (
+          {realNavigation.map(({ label, path, icon: Icon, showUnread, accent }) => (
             <NavLink
               key={path}
               to={path}
@@ -283,6 +306,9 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
             >
               <Icon size={19} strokeWidth={1.8} />
               <span>{label}</span>
+              {showUnread && totalUnread > 0 && (
+                <span className="nav-badge">{totalUnread > 99 ? "99+" : totalUnread}</span>
+              )}
               {accent && <span className="nav-sparkle"><Sparkles size={14} /></span>}
             </NavLink>
           ))}
@@ -290,8 +316,8 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
 
         <div className="sidebar-members">
           <div className="sidebar-label">
-            YOUR PEOPLE
-            <Link to="/members" aria-label="Manage or invite family members">
+            MEMBERS ({members.length})
+            <Link to="/members" aria-label="Manage or invite members">
               <Plus size={14} />
             </Link>
           </div>
@@ -312,7 +338,7 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="sidebar-bottom">
-          <div className="privacy-note"><Heart size={15} /> Just for your family</div>
+          <div className="privacy-note"><Heart size={15} /> Private &amp; encrypted</div>
           <NavLink to="/profile" className={({ isActive }) => `profile-link ${isActive ? "nav-link-active" : ""}`}>
             <div className="avatar avatar-profile">{userInitial}</div>
             <span className="profile-copy">
@@ -354,37 +380,30 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <div className="page-container">
+        <div className={`page-container ${location.pathname === "/chat" ? "page-container-chat" : ""}`}>
           {children}
         </div>
       </main>
+      <DevAccountSwitcher />
     </div>
   );
 }
 
 function RealDashboard() {
   const { user } = useAuth();
-  const activeFamilyId = useUiStore((state) => state.activeFamilyId);
+  const navigate = useNavigate();
+  const setActiveFamilyId = useUiStore((state) => state.setActiveFamilyId);
 
-  const profileQuery = useQuery({
-    queryKey: ["my-profile"],
-    queryFn: getMyProfile,
-  });
-  const familiesQuery = useQuery({
-    queryKey: ["families"],
-    queryFn: listFamilies,
-  });
+  const profileQuery = useQuery({ queryKey: ["my-profile"], queryFn: getMyProfile });
+  const familiesQuery = useQuery({ queryKey: ["families"], queryFn: listFamilies });
+  const conversationsQuery = useQuery({ queryKey: ["real-conversations"], queryFn: listMyConversations });
 
   const families = familiesQuery.data ?? [];
-  const activeFamily = families.find((f) => f.id === activeFamilyId) ?? families[0] ?? null;
+  const familyGroups = families.filter((f) => (f.kind ?? "family") === "family");
+  const friendsGroups = families.filter((f) => f.kind === "friends");
+  const conversations = conversationsQuery.data ?? [];
+  const totalUnread = conversations.reduce((sum, c) => sum + c.unread_count, 0);
 
-  const membersQuery = useQuery({
-    queryKey: ["family-members", activeFamily?.id],
-    queryFn: () => listFamilyMembers(activeFamily!.id),
-    enabled: Boolean(activeFamily?.id),
-  });
-
-  const members: FamilyMember[] = membersQuery.data ?? [];
   const displayName =
     profileQuery.data?.full_name ||
     (user?.user_metadata?.full_name as string | undefined) ||
@@ -395,70 +414,152 @@ function RealDashboard() {
     <div className="real-dashboard">
       <div className="welcome-row">
         <div>
-          <div className="eyebrow"><span className="eyebrow-line" /> YOUR PRIVATE FAMILY SPACE</div>
-          <h1>Welcome, {displayName.split(" ")[0]} <span className="wave">✳</span></h1>
+          <div className="eyebrow"><span className="eyebrow-line" /> YOUR PRIVATE WORKSPACE</div>
+          <h1>Good evening, {displayName.split(" ")[0]} <span className="wave">✳</span></h1>
           <p className="welcome-subtitle">
-            {activeFamily
-              ? `${activeFamily.name} · ${activeFamily.member_count} members · Role: ${activeFamily.role}`
-              : "Create your first family or join one with an invitation link."}
+            {families.length} {families.length === 1 ? "group" : "groups"} · {totalUnread} unread{" "}
+            {totalUnread === 1 ? "message" : "messages"}
           </p>
         </div>
         <div className="form-actions">
-          <Link to="/families/new" className="button button-dark">
-            <Plus size={16} /> Create family
+          <Link to="/chat" className="button button-dark">
+            <MessageCircle size={16} /> Open Messages
           </Link>
-          <Link to="/join" className="button button-outline">
-            Join with invite
+          <Link to="/families/new" className="button button-outline">
+            <Plus size={16} /> New group
           </Link>
         </div>
       </div>
 
-      {!activeFamily ? (
-        <div className="panel form-panel">
-          <h3>Get started with My Family</h3>
-          <p className="page-subtitle">
-            You aren&apos;t a member of any family yet. Create a new family circle or accept an invitation from someone you love.
+      <section className="catchup-card" style={{ marginBottom: 22 }}>
+        <div className="catchup-orbit orbit-one" />
+        <div className="catchup-orbit orbit-two" />
+        <div className="catchup-content">
+          <div className="catchup-tag"><Sparkles size={14} /> CATCH-UP AI</div>
+          <h2>Catch up on what you missed<br />in seconds.</h2>
+          <p>
+            {totalUnread > 0
+              ? `You have ${totalUnread} unread messages across your family & friends groups.`
+              : "Summarize decisions, tasks, and updates from any of your authorized chats."}
           </p>
-          <div className="form-actions">
-            <Link to="/families/new" className="button button-dark">Create your family</Link>
-            <Link to="/demo" className="button button-outline">Explore Demo Family</Link>
-          </div>
+          <Link to="/catch-up" className="button button-light">
+            Open Catch-Up AI <ArrowRight size={16} />
+          </Link>
         </div>
-      ) : (
-        <div className="dashboard-grid">
-          <section className="panel form-panel">
-            <div className="panel-heading">
-              <div><h3>{activeFamily.name}</h3></div>
-              <Link to="/members" className="text-link">Manage <ArrowRight size={14} /></Link>
-            </div>
-            <p className="page-subtitle">
-              {activeFamily.description || "Private space for your family conversations and memories."}
-            </p>
-            <div className="family-avatars">
-              {members.slice(0, 6).map((m, idx) => (
-                <span key={m.id} className={`avatar avatar-large ${avatarTone(idx)}`} title={m.full_name}>
-                  {(m.full_name || m.email || "?").charAt(0).toUpperCase()}
-                </span>
+      </section>
+
+      <div className="dashboard-grid">
+        <section className="panel form-panel">
+          <div className="panel-heading">
+            <div><h3>Family Groups ({familyGroups.length})</h3></div>
+            <Link to="/families/new" className="text-link">Create <Plus size={13} /></Link>
+          </div>
+          {familyGroups.length === 0 ? (
+            <p className="muted-copy" style={{ marginTop: 12 }}>No family groups yet.</p>
+          ) : (
+            <div className="member-cards">
+              {familyGroups.map((fg) => (
+                <button
+                  key={fg.id}
+                  type="button"
+                  className="member-card-row"
+                  style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
+                  onClick={() => {
+                    setActiveFamilyId(fg.id);
+                    navigate("/members");
+                  }}
+                >
+                  <div className="family-monogram">{fg.name.charAt(0).toUpperCase()}</div>
+                  <div className="member-card-copy">
+                    <strong>{fg.name}</strong>
+                    <span>{fg.member_count} members · {fg.role}</span>
+                  </div>
+                </button>
               ))}
             </div>
-            <div className="family-count">
-              <strong>{members.length} {members.length === 1 ? "member" : "members"}</strong>
-              <span>Private &amp; isolated from demo data</span>
-            </div>
-          </section>
+          )}
+        </section>
 
-          <section className="panel form-panel">
-            <div className="panel-heading">
-              <div><h3>Quick Actions</h3></div>
+        <section className="panel form-panel">
+          <div className="panel-heading">
+            <div><h3>Friends Groups ({friendsGroups.length})</h3></div>
+            <Link to="/families/new" className="text-link">Create <Plus size={13} /></Link>
+          </div>
+          {friendsGroups.length === 0 ? (
+            <p className="muted-copy" style={{ marginTop: 12 }}>No friends groups yet.</p>
+          ) : (
+            <div className="member-cards">
+              {friendsGroups.map((fg) => (
+                <button
+                  key={fg.id}
+                  type="button"
+                  className="member-card-row"
+                  style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
+                  onClick={() => {
+                    setActiveFamilyId(fg.id);
+                    navigate("/members");
+                  }}
+                >
+                  <div className="family-monogram" style={{ background: "#c8795e" }}>{fg.name.charAt(0).toUpperCase()}</div>
+                  <div className="member-card-copy">
+                    <strong>{fg.name}</strong>
+                    <span>{fg.member_count} members · {fg.role}</span>
+                  </div>
+                </button>
+              ))}
             </div>
-            <div className="auth-form" style={{ marginTop: 12 }}>
-              <Link to="/members" className="button button-dark">Invite or manage members</Link>
-              <Link to="/profile" className="button button-outline">Edit your profile &amp; username</Link>
-              <Link to="/demo" className="button button-outline">Explore Demo Family (Chat &amp; Catch-Up AI)</Link>
+          )}
+        </section>
+
+        <section className="panel form-panel">
+          <div className="panel-heading">
+            <div><h3>Recent Conversations</h3></div>
+            <Link to="/chat" className="text-link">See all <ArrowRight size={13} /></Link>
+          </div>
+          {conversations.length === 0 ? (
+            <p className="muted-copy" style={{ marginTop: 12 }}>No conversations yet.</p>
+          ) : (
+            <div className="conversation-list">
+              {conversations.slice(0, 4).map((conv) => (
+                <button
+                  key={conv.id}
+                  type="button"
+                  className="conversation-row conversation-row-btn"
+                  onClick={() => navigate(`/chat?conv=${encodeURIComponent(conv.id)}`)}
+                >
+                  <div className={`conversation-icon ${conv.kind === "group" ? "conversation-family" : "conversation-parents"}`}>
+                    {conv.kind === "group" ? <UsersRound size={17} /> : <Heart size={16} />}
+                  </div>
+                  <div className="conversation-copy">
+                    <strong>{conv.title}</strong>
+                    <span>{conv.last_message?.content || "No messages yet"}</span>
+                  </div>
+                  <div className="conversation-meta">
+                    {conv.unread_count > 0 && <b>{conv.unread_count}</b>}
+                  </div>
+                </button>
+              ))}
             </div>
-          </section>
-        </div>
-      )}
+          )}
+        </section>
+
+        <section className="panel form-panel">
+          <div className="panel-heading">
+            <div><h3>Profile &amp; Quick Actions</h3></div>
+          </div>
+          <div className="auth-form" style={{ marginTop: 12 }}>
+            <div className="member-card-row">
+              <div className="avatar avatar-profile">{displayName.charAt(0).toUpperCase()}</div>
+              <div className="member-card-copy">
+                <strong>{displayName}</strong>
+                <span>{profileQuery.data?.username ? `@${profileQuery.data.username}` : profileQuery.data?.email}</span>
+              </div>
+            </div>
+            <Link to="/members" className="button button-outline">Manage members &amp; invites</Link>
+            <Link to="/profile" className="button button-outline">Edit profile &amp; settings</Link>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
@@ -613,18 +714,6 @@ function DemoFuturePage() {
         <NavLink to="/demo" className="button button-dark">Demo Home <ArrowRight size={16} /></NavLink>
         <NavLink to="/demo/catch-up" className="button button-outline">Try Catch-Up AI <ArrowRight size={16} /></NavLink>
       </div>
-    </div>
-  );
-}
-
-function RealFuturePage() {
-  return (
-    <div className="future-page">
-      <div className="future-icon"><ArrowDownLeft size={25} /></div>
-      <span className="eyebrow"><span className="eyebrow-line" /> PHASE 4–8 ROADMAP</span>
-      <h1>This section is coming next</h1>
-      <p>Your account, profile, and family management are live. Real-time family chat and invitations are next.</p>
-      <NavLink to="/" className="button button-dark">Back to home <ArrowRight size={16} /></NavLink>
     </div>
   );
 }

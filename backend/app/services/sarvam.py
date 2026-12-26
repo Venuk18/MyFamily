@@ -1,10 +1,13 @@
 import json
+import logging
 import re
 from typing import Any
 
 import httpx
 
 from app.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 class SarvamError(Exception):
@@ -19,8 +22,16 @@ class SarvamTimeoutError(SarvamError):
     """Raised when Sarvam AI times out."""
 
 
+class SarvamRateLimitError(SarvamError):
+    """Raised when Sarvam AI returns HTTP 429 rate limit."""
+
+
 class SarvamAPIError(SarvamError):
-    """Raised when Sarvam AI returns a non-2xx response or invalid payload."""
+    """Raised when Sarvam AI returns a non-2xx response or unexpected transport error."""
+
+
+class SarvamMalformedResponseError(SarvamAPIError):
+    """Raised when Sarvam AI returns empty, truncated, or unparseable JSON content."""
 
 
 def _strip_code_fences(raw: str) -> str:
@@ -28,14 +39,90 @@ def _strip_code_fences(raw: str) -> str:
     match = re.match(r"^```(?:json)?\s*\n?(.*?)\n?```$", cleaned, flags=re.DOTALL | re.IGNORECASE)
     if match:
         return match.group(1).strip()
+    # Also handle a fenced JSON block embedded inside surrounding prose
+    embedded = re.search(r"```(?:json)?\s*\n(.*?)\n```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    if embedded:
+        return embedded.group(1).strip()
     return cleaned
+
+
+def _extract_content_text(message_obj: dict[str, Any]) -> str:
+    content = message_obj.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+            elif isinstance(item, str):
+                parts.append(item)
+        return "\n".join(parts).strip()
+    return ""
+
+
+def parse_sarvam_json(raw_content: str) -> dict[str, Any]:
+    """
+    Parse a JSON object returned by Sarvam AI.
+    Supports raw JSON, Markdown-fenced JSON, and JSON with harmless surrounding text
+    via JSONDecoder.raw_decode (never uses eval or blind first/last brace slicing).
+    """
+    if not isinstance(raw_content, str) or not raw_content.strip():
+        logger.warning("Sarvam parse failure: category=empty_content")
+        raise SarvamMalformedResponseError("Sarvam AI returned an empty response.")
+
+    cleaned = _strip_code_fences(raw_content)
+
+    # 1. Direct parse
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+        logger.warning("Sarvam parse failure: category=non_object_json type=%s", type(parsed).__name__)
+        raise SarvamMalformedResponseError("Sarvam AI JSON response must be an object.")
+    except json.JSONDecodeError:
+        pass
+
+    # 2. Unambiguous single JSON object extraction using JSONDecoder.raw_decode
+    decoder = json.JSONDecoder()
+    candidates: list[dict[str, Any]] = []
+    idx = 0
+    while idx < len(cleaned):
+        brace_pos = cleaned.find("{", idx)
+        if brace_pos == -1:
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(cleaned, brace_pos)
+            if isinstance(obj, dict):
+                candidates.append(obj)
+                idx = end_idx
+                continue
+        except json.JSONDecodeError:
+            pass
+        idx = brace_pos + 1
+
+    if len(candidates) == 1:
+        return candidates[0]
+    if len(candidates) > 1:
+        # Prefer the largest valid top-level JSON object if one clearly holds the structured payload
+        best = max(candidates, key=lambda d: len(d))
+        if len(best) >= 2:
+            return best
+
+    # Detect likely truncation (unclosed opening brace)
+    if "{" in cleaned and cleaned.count("{") > cleaned.count("}"):
+        logger.warning("Sarvam parse failure: category=truncated_json len=%d", len(cleaned))
+        raise SarvamMalformedResponseError("Sarvam AI response was truncated before completing JSON.")
+
+    logger.warning("Sarvam parse failure: category=invalid_json len=%d", len(cleaned))
+    raise SarvamMalformedResponseError("Sarvam AI response was not valid JSON.")
 
 
 async def call_sarvam_chat(
     messages: list[dict[str, str]],
     *,
-    temperature: float = 0.2,
-    max_tokens: int = 1200,
+    temperature: float = 0.15,
+    max_tokens: int = 2200,
 ) -> tuple[str, str]:
     """Send a chat completion request to Sarvam AI and return (content, model)."""
     settings = get_settings()
@@ -57,9 +144,16 @@ async def call_sarvam_chat(
         async with httpx.AsyncClient(timeout=45.0) as client:
             response = await client.post(settings.sarvam_api_url, headers=headers, json=payload)
     except httpx.TimeoutException as exc:
+        logger.warning("Sarvam API timeout: model=%s", settings.sarvam_chat_model)
         raise SarvamTimeoutError("Sarvam AI timed out while generating a response. Please try again.") from exc
     except httpx.RequestError as exc:
+        logger.error("Sarvam transport error: model=%s err=%s", settings.sarvam_chat_model, type(exc).__name__)
         raise SarvamAPIError(f"Could not reach Sarvam AI: {exc}") from exc
+
+    logger.info("Sarvam HTTP response: status=%d model=%s", response.status_code, settings.sarvam_chat_model)
+
+    if response.status_code == 429:
+        raise SarvamRateLimitError("Sarvam AI rate limit reached. Please wait a moment and retry.")
 
     if response.status_code >= 400:
         detail = response.text[:300]
@@ -73,33 +167,65 @@ async def call_sarvam_chat(
 
     try:
         data = response.json()
-        content = data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        finish_reason = choice.get("finish_reason")
+        content = _extract_content_text(choice["message"])
     except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise SarvamAPIError("Sarvam AI returned an unexpected response format.") from exc
+        logger.warning("Sarvam parse failure: category=unexpected_response_structure")
+        raise SarvamMalformedResponseError("Sarvam AI returned an unexpected response format.") from exc
 
-    if not isinstance(content, str) or not content.strip():
-        raise SarvamAPIError("Sarvam AI returned an empty response.")
+    logger.info(
+        "Sarvam completion metadata: model=%s finish_reason=%s content_len=%d",
+        settings.sarvam_chat_model,
+        finish_reason,
+        len(content),
+    )
 
-    return content.strip(), settings.sarvam_chat_model
+    if not content:
+        logger.warning("Sarvam parse failure: category=empty_content")
+        raise SarvamMalformedResponseError("Sarvam AI returned an empty response.")
+
+    if finish_reason == "length":
+        logger.warning("Sarvam parse failure: category=truncated_length content_len=%d", len(content))
+        # Still allow parse_sarvam_json to run if it happened to close cleanly, otherwise it raises truncated error
+    return content, settings.sarvam_chat_model
 
 
-def parse_sarvam_json(raw_content: str) -> dict[str, Any]:
-    """Parse JSON returned by Sarvam, stripping optional markdown fences."""
-    cleaned = _strip_code_fences(raw_content)
+async def call_sarvam_json_with_retry(
+    messages: list[dict[str, str]],
+    *,
+    temperature: float = 0.15,
+    max_tokens: int = 2200,
+    chat_fn: Any = None,
+) -> tuple[dict[str, Any], str]:
+    """
+    Call Sarvam AI and parse JSON, performing at most ONE bounded retry
+    if the first response is malformed/truncated.
+    """
+    invoke = chat_fn or call_sarvam_chat
     try:
-        parsed = json.loads(cleaned)
-    except ValueError as exc:
-        # Attempt to locate the first JSON object in the text
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            try:
-                parsed = json.loads(cleaned[start : end + 1])
-            except ValueError as inner_exc:
-                raise SarvamAPIError("Sarvam AI response was not valid JSON.") from inner_exc
-        else:
-            raise SarvamAPIError("Sarvam AI response was not valid JSON.") from exc
-
-    if not isinstance(parsed, dict):
-        raise SarvamAPIError("Sarvam AI JSON response must be an object.")
-    return parsed
+        raw_content, model_used = await invoke(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        return parse_sarvam_json(raw_content), model_used
+    except SarvamMalformedResponseError as first_err:
+        logger.warning("Retrying Sarvam once after malformed response: %s", first_err)
+        retry_messages = [
+            *messages,
+            {
+                "role": "user",
+                "content": (
+                    "Your previous response could not be parsed as valid JSON. "
+                    "Respond ONLY with a single valid, complete JSON object matching the exact schema. "
+                    "Do not include markdown code fences or extra text."
+                ),
+            },
+        ]
+        raw_retry, model_used = await invoke(
+            retry_messages,
+            temperature=0.05,
+            max_tokens=max_tokens,
+        )
+        return parse_sarvam_json(raw_retry), model_used

@@ -13,6 +13,7 @@ class CatchUpMessageInput(BaseModel):
     timestamp: str = Field(min_length=1, max_length=120)
     text: str = Field(default="", max_length=4000)
     attachment_summary: str | None = Field(default=None, max_length=1000)
+    is_unread: bool = False
 
 
 class GroundedItem(BaseModel):
@@ -24,6 +25,12 @@ class TopicTimelineItem(BaseModel):
     topic: str
     timeframe: str
     summary: str
+    source_message_ids: list[str] = Field(default_factory=list)
+
+
+class AttributedStatement(BaseModel):
+    speaker: str
+    statement: str
     source_message_ids: list[str] = Field(default_factory=list)
 
 
@@ -43,10 +50,19 @@ class CatchUpSummaryResponse(BaseModel):
     conversation_title: str
     analyzed_message_count: int
     simulated_unread_count: int | None = None
+    period_label: str = "Recent conversation"
+    batches_processed: int = 1
+    is_fallback: bool = False
     headline: str
     summary: str
     topics: list[TopicTimelineItem] = Field(default_factory=list)
+    family_updates: list[GroundedItem] = Field(default_factory=list)
     decisions: list[GroundedItem] = Field(default_factory=list)
+    pending_matters: list[GroundedItem] = Field(default_factory=list)
+    important_dates: list[GroundedItem] = Field(default_factory=list)
+    who_said_what: list[AttributedStatement] = Field(default_factory=list)
+    missed_highlights: list[GroundedItem] = Field(default_factory=list)
+    suggested_followups: list[str] = Field(default_factory=list)
     upcoming_events: list[GroundedItem] = Field(default_factory=list)
     announcements: list[GroundedItem] = Field(default_factory=list)
     tasks_for_user: list[GroundedItem] = Field(default_factory=list)

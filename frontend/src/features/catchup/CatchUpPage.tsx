@@ -304,6 +304,15 @@ export function CatchUpPage() {
         </div>
       ) : summaryData ? (
         <div className="catchup-results">
+          {summaryData.is_fallback && (
+            <div className="status-banner status-error" role="alert">
+              <AlertCircle size={16} />
+              <span>AI returned an unexpected format twice. You can retry or use Ask AI.</span>
+              <button type="button" className="button button-outline retry-btn" onClick={() => summaryMutation.mutate(activeTab)}>
+                <RefreshCw size={13} /> Retry
+              </button>
+            </div>
+          )}
           <section className="panel catchup-overview-panel">
             <div className="panel-heading">
               <div>
@@ -311,7 +320,7 @@ export function CatchUpPage() {
                 <h3>{summaryData.headline}</h3>
               </div>
               <span className="grounding-pill">
-                {summaryData.analyzed_message_count} messages analyzed · {summaryData.model_used}
+                {summaryData.period_label ?? `${summaryData.analyzed_message_count} messages analyzed`} · {summaryData.model_used}
               </span>
             </div>
             <p className="catchup-summary-copy">{summaryData.summary}</p>

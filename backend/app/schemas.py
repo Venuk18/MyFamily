@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 FamilyRole = Literal["owner", "admin", "member"]
 InviteRole = Literal["admin", "member"]
+GroupKind = Literal["family", "friends"]
 
 
 class ProfileResponse(BaseModel):
@@ -23,6 +24,7 @@ class ProfileUpdateRequest(BaseModel):
 
 class FamilyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    kind: GroupKind = "family"
     description: str = Field(default="", max_length=300)
     image_url: str | None = Field(default=None, max_length=500)
 
@@ -36,6 +38,7 @@ class FamilyUpdateRequest(BaseModel):
 class FamilyResponse(BaseModel):
     id: str
     name: str
+    kind: GroupKind = "family"
     description: str = ""
     image_url: str | None = None
     created_by: str

@@ -297,3 +297,52 @@ def test_username_uniqueness_and_family_settings() -> None:
         assert updated_fam.json()["description"] == "Updated description"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_create_family_and_friends_groups_and_schema_error_handling() -> None:
+    from postgrest.exceptions import APIError
+
+    fake = FakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        fam_res = client.post(
+            "/api/families",
+            json={"name": "The Sharmas", "kind": "family"},
+            headers=_auth_header("token-owner"),
+        )
+        assert fam_res.status_code == 201
+        assert fam_res.json()["kind"] == "family"
+
+        friends_res = client.post(
+            "/api/families",
+            json={"name": "The College Friends", "kind": "friends"},
+            headers=_auth_header("token-owner"),
+        )
+        assert friends_res.status_code == 201
+        assert friends_res.json()["kind"] == "friends"
+
+        listed = client.get("/api/families", headers=_auth_header("token-owner"))
+        assert listed.status_code == 200
+        assert {item["kind"] for item in listed.json()} == {"family", "friends"}
+
+        # Verify missing families.kind returns 503 with clear migration guidance
+        class BrokenFamiliesQuery(FakeQuery):
+            def execute(self) -> SimpleNamespace:
+                if self._table == "families":
+                    raise APIError({"message": "column families.kind does not exist", "code": "42703"})
+                return super().execute()
+
+        class BrokenFamiliesSupabase(FakeSupabase):
+            def table(self, name: str) -> BrokenFamiliesQuery:
+                return BrokenFamiliesQuery(self.db, name)
+
+        app.dependency_overrides[get_supabase_admin] = lambda: BrokenFamiliesSupabase()
+        err_res = client.post(
+            "/api/families",
+            json={"name": "Test", "kind": "family"},
+            headers=_auth_header("token-owner"),
+        )
+        assert err_res.status_code == 503
+        assert "004_groups_and_messaging.sql" in err_res.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()

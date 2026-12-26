@@ -1,9 +1,13 @@
 import hashlib
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from postgrest.exceptions import APIError
 from supabase import Client
+
+logger = logging.getLogger(__name__)
 
 from app.auth import AuthenticatedUser, get_current_user
 from app.config import get_settings
@@ -24,6 +28,24 @@ router = APIRouter(prefix="/api/families", tags=["families"])
 
 def _hash_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _raise_for_family_db_error(exc: APIError) -> None:
+    code = getattr(exc, "code", None)
+    message = getattr(exc, "message", str(exc))
+    logger.error("Supabase families database error (code=%s): %s", code, message)
+    if code in ("PGRST204", "PGRST205", "42P01", "42703"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Database schema is not up to date. Run migration "
+                "004_groups_and_messaging.sql in Supabase SQL Editor."
+            ),
+        ) from exc
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"Database query failed: {message}",
+    ) from exc
 
 
 def _get_membership(supabase: Client, family_id: str, user_id: str) -> dict | None:
@@ -76,13 +98,16 @@ async def list_my_families(
     role_by_family = {row["family_id"]: row["role"] for row in memberships.data}
     family_ids = list(role_by_family.keys())
 
-    families_res = (
-        supabase.table("families")
-        .select("id, name, description, image_url, created_by, created_at")
-        .in_("id", family_ids)
-        .order("created_at")
-        .execute()
-    )
+    try:
+        families_res = (
+            supabase.table("families")
+            .select("id, name, kind, description, image_url, created_by, created_at")
+            .in_("id", family_ids)
+            .order("created_at")
+            .execute()
+        )
+    except APIError as exc:
+        _raise_for_family_db_error(exc)
     all_members_res = (
         supabase.table("family_members")
         .select("family_id")
@@ -98,6 +123,7 @@ async def list_my_families(
         FamilyResponse(
             id=fam["id"],
             name=fam["name"],
+            kind=fam.get("kind") or "family",
             description=fam.get("description") or "",
             image_url=fam.get("image_url"),
             created_by=fam["created_by"],
@@ -115,7 +141,7 @@ async def create_family(
     current_user: AuthenticatedUser = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_admin),
 ) -> FamilyResponse:
-    """Create a new family and assign the authenticated user as owner."""
+    """Create a new family or friends group and assign the authenticated user as owner."""
     family_name = payload.name.strip()
     if not family_name:
         raise HTTPException(
@@ -125,13 +151,17 @@ async def create_family(
 
     insert_data: dict[str, str | None] = {
         "name": family_name,
+        "kind": payload.kind,
         "description": payload.description.strip(),
         "created_by": current_user.id,
     }
     if payload.image_url and payload.image_url.strip():
         insert_data["image_url"] = payload.image_url.strip()
 
-    family_res = supabase.table("families").insert(insert_data).execute()
+    try:
+        family_res = supabase.table("families").insert(insert_data).execute()
+    except APIError as exc:
+        _raise_for_family_db_error(exc)
     if not family_res.data:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -150,6 +180,7 @@ async def create_family(
     return FamilyResponse(
         id=family["id"],
         name=family["name"],
+        kind=family.get("kind") or payload.kind,
         description=family.get("description") or "",
         image_url=family.get("image_url"),
         created_by=family["created_by"],

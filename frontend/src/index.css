@@ -409,3 +409,47 @@ button:focus-visible, a:focus-visible { outline: 3px solid #a4b59a; outline-offs
 /* Phase 2-3: Auth links & Demo isolation banner */
 .auth-links-row { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 11px; }
 .demo-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 5.2%; background: #f8efea; border-bottom: 1px solid #edd9ce; color: #7e4935; font-size: 11px; }
+
+
+/* Phase 4: Landing Page, Dev Account Switcher, Read Receipts & Modals */
+.landing-shell { min-height: 100vh; background: linear-gradient(180deg, #faf9f6 0%, #f3f1eb 100%); }
+.landing-nav { display: flex; align-items: center; justify-content: space-between; max-width: 1120px; margin: 0 auto; padding: 22px 24px; }
+.landing-nav-actions { display: flex; align-items: center; gap: 10px; }
+.landing-main { max-width: 1120px; margin: 0 auto; padding: 36px 24px 64px; display: grid; gap: 36px; }
+.landing-hero { max-width: 720px; }
+.landing-hero h1 { margin: 14px 0 14px; font-family: Georgia, serif; font-size: clamp(34px, 5vw, 52px); font-weight: 500; line-height: 1.08; letter-spacing: -1.2px; color: #222620; }
+.landing-hero p { margin: 0 0 24px; color: #676a61; font-size: 15px; line-height: 1.65; }
+.landing-cta { min-height: 44px; padding: 0 18px; font-size: 13px; }
+.landing-features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.landing-feature-card { padding: 24px; }
+.landing-feature-card h3 { margin: 0 0 8px; font-size: 16px; font-weight: 650; }
+.landing-feature-card p { margin: 0; color: #6d7067; font-size: 13px; line-height: 1.55; }
+.landing-security-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 22px; }
+.landing-security-strip strong { display: block; font-size: 14px; margin-bottom: 3px; }
+.landing-security-strip span { color: #6d7067; font-size: 12px; }
+.landing-security-badges { display: flex; gap: 12px; flex-wrap: wrap; }
+.landing-security-badges span { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; background: #edf1eb; color: #4d664e; border-radius: 999px; font-size: 11px; font-weight: 600; }
+
+.dev-switcher { position: fixed; z-index: 50; right: 18px; bottom: 18px; display: grid; justify-items: end; gap: 8px; }
+.dev-switcher-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; background: #252923; color: #fff; border: 0; border-radius: 999px; font-size: 11px; font-weight: 600; cursor: pointer; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18); }
+.dev-switcher-panel { width: 310px; max-height: 430px; display: flex; flex-direction: column; padding: 14px; background: #fff; border: 1px solid #e5e2d9; border-radius: 14px; box-shadow: 0 14px 36px rgba(34, 38, 30, 0.16); }
+.dev-switcher-head { padding-bottom: 10px; border-bottom: 1px solid #f1efe9; margin-bottom: 8px; }
+.dev-switcher-head strong { display: block; font-size: 12px; }
+.dev-switcher-head small { color: #8c8e85; font-size: 10px; }
+.dev-switcher-list { overflow-y: auto; display: grid; gap: 6px; }
+.dev-account-btn { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; background: #faf9f6; border: 1px solid #eeece4; border-radius: 9px; cursor: pointer; text-align: left; }
+.dev-account-btn:hover:not(:disabled) { background: #edf1eb; border-color: #c5d1bf; }
+.dev-account-active { background: #edf1eb; border-color: #83927d; }
+.dev-account-info strong { display: block; font-size: 11.5px; }
+.dev-account-info span { color: #85877e; font-size: 10px; }
+.dev-current-tag { color: #4d664e; font-size: 10px; font-weight: 700; }
+.dev-switch-tag { color: #c8795e; font-size: 10px; font-weight: 600; }
+
+.read-receipt-inline { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; opacity: 0.9; }
+.modal-backdrop { position: fixed; z-index: 60; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(25, 28, 22, 0.35); }
+.modal-card { width: min(420px, 100%); padding: 20px; }
+
+@media (max-width: 850px) {
+  .landing-features { grid-template-columns: 1fr; }
+  .landing-nav { flex-wrap: wrap; gap: 12px; }
+}

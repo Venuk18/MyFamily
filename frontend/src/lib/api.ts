@@ -4,6 +4,7 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?
 
 export type FamilyRole = "owner" | "admin" | "member";
 export type InviteRole = "admin" | "member";
+export type GroupKind = "family" | "friends";
 
 export type Profile = {
   id: string;
@@ -17,6 +18,7 @@ export type Profile = {
 export type Family = {
   id: string;
   name: string;
+  kind?: GroupKind;
   description?: string;
   image_url?: string | null;
   created_by: string;
@@ -138,6 +140,7 @@ export function listFamilies(): Promise<Family[]> {
 
 export function createFamily(payload: {
   name: string;
+  kind?: GroupKind;
   description?: string;
   image_url?: string | null;
 }): Promise<Family> {
@@ -212,4 +215,119 @@ export function acceptInvitation(token: string): Promise<JoinFamilyResult> {
     method: "POST",
     body: JSON.stringify({ token }),
   });
+}
+
+
+export type ConversationParticipant = {
+  user_id: string;
+  username?: string | null;
+  full_name: string;
+  avatar_url?: string | null;
+  last_read_at: string;
+  last_read_message_id?: string | null;
+};
+
+export type MessageRecord = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  content: string;
+  attachment_url?: string | null;
+  attachment_type?: "image" | "file" | "voice" | null;
+  attachment_name?: string | null;
+  created_at: string;
+  sender?: {
+    id: string;
+    username?: string | null;
+    full_name: string;
+    avatar_url?: string | null;
+  };
+};
+
+export type ConversationRecord = {
+  id: string;
+  family_id?: string | null;
+  kind: "group" | "direct";
+  title: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  participants: ConversationParticipant[];
+  last_message?: MessageRecord | null;
+  unread_count: number;
+};
+
+export type DevAccount = {
+  full_name: string;
+  username: string;
+  email: string;
+  password: string;
+  user_id: string;
+  avatar_url?: string;
+};
+
+export function listMyConversations(): Promise<ConversationRecord[]> {
+  return apiFetch<ConversationRecord[]>("/api/v1/conversations");
+}
+
+export function createConversation(payload: {
+  kind: "group" | "direct";
+  title?: string;
+  family_id?: string | null;
+  participant_ids: string[];
+}): Promise<ConversationRecord> {
+  return apiFetch<ConversationRecord>("/api/v1/conversations", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listConversationMessages(conversationId: string, limit = 80): Promise<MessageRecord[]> {
+  return apiFetch<MessageRecord[]>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages?limit=${limit}`,
+  );
+}
+
+export function sendConversationMessage(
+  conversationId: string,
+  payload: {
+    content: string;
+    attachment_url?: string | null;
+    attachment_type?: "image" | "file" | "voice" | null;
+    attachment_name?: string | null;
+  },
+): Promise<MessageRecord> {
+  return apiFetch<MessageRecord>(`/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function markConversationRead(conversationId: string, lastReadMessageId?: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/conversations/${encodeURIComponent(conversationId)}/read`, {
+    method: "POST",
+    body: JSON.stringify({ last_read_message_id: lastReadMessageId ?? null }),
+  });
+}
+
+export function authorizedCatchUpSummary(
+  conversationId: string,
+  mode: "quick" | "detailed" | "important",
+  daysAway = 3,
+) {
+  return apiFetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}/catchup/summary`, {
+    method: "POST",
+    body: JSON.stringify({ mode, days_away: daysAway }),
+  });
+}
+
+export function authorizedCatchUpAsk(conversationId: string, question: string) {
+  return apiFetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}/catchup/ask`, {
+    method: "POST",
+    body: JSON.stringify({ question }),
+  });
+}
+
+export function listDevAccounts(): Promise<DevAccount[]> {
+  return apiFetch<DevAccount[]>("/api/dev/accounts", {}, false);
 }

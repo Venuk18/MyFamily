@@ -27,16 +27,31 @@ export type TopicTimelineItem = {
   source_message_ids: string[];
 };
 
+export type AttributedStatement = {
+  speaker: string;
+  statement: string;
+  source_message_ids: string[];
+};
+
 export type CatchUpSummaryResponse = {
   mode: CatchUpMode;
   conversation_id: string;
   conversation_title: string;
   analyzed_message_count: number;
   simulated_unread_count?: number | null;
+  period_label?: string;
+  batches_processed?: number;
+  is_fallback?: boolean;
   headline: string;
   summary: string;
   topics: TopicTimelineItem[];
+  family_updates?: GroundedItem[];
   decisions: GroundedItem[];
+  pending_matters?: GroundedItem[];
+  important_dates?: GroundedItem[];
+  who_said_what?: AttributedStatement[];
+  missed_highlights?: GroundedItem[];
+  suggested_followups?: string[];
   upcoming_events: GroundedItem[];
   announcements: GroundedItem[];
   tasks_for_user: GroundedItem[];

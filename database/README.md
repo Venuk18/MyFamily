@@ -10,3 +10,6 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
    tables and creates helper functions and access policies.
 3. `migrations/003_usernames_and_family_settings.sql` — adds unique `username`
    to `profiles` and `description` / `image_url` to `families`.
+4. `migrations/004_groups_and_messaging.sql` — adds `kind` (`family`/`friends`)
+   to `families`, creates `conversations`, `conversation_participants`, and
+   `messages` with RLS and Supabase Realtime.

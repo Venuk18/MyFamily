@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routes import assistant, catchup, families, invitations, profiles
+from app.routes import assistant, catchup, conversations, dev, families, invitations, profiles
 
 settings = get_settings()
 
@@ -50,8 +50,10 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 app.include_router(profiles.router)
 app.include_router(families.router)
 app.include_router(invitations.router)
+app.include_router(conversations.router)
 app.include_router(catchup.router)
 app.include_router(assistant.router)
+app.include_router(dev.router)
 
 
 @app.get("/health", tags=["health"])
