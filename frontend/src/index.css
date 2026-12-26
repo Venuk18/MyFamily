@@ -499,3 +499,24 @@ button:focus-visible, a:focus-visible { outline: 3px solid #a4b59a; outline-offs
 .assistant-msg-ai { justify-self: start; max-width: 88%; padding: 14px 16px; background: #faf9f6; border: 1px solid #ece9e0; border-radius: 14px 14px 14px 4px; display: grid; gap: 10px; }
 .assistant-ai-head { display: flex; align-items: center; gap: 6px; color: #4d664e; font-size: 11px; font-weight: 700; }
 .assistant-msg-ai p { margin: 0; font-size: 13px; line-height: 1.6; color: #252923; white-space: pre-wrap; }
+
+
+/* Milestone 2 Activities Page & Proposal Confirmation */
+.activities-page { display: grid; gap: 18px; }
+.activities-sections { display: grid; gap: 16px; }
+.activities-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin-top: 14px; }
+.activity-card-btn { display: grid; gap: 8px; padding: 14px; text-align: left; background: #faf9f6; border: 1px solid #ece9e0; border-radius: 12px; cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
+.activity-card-btn:hover { border-color: #83927d; transform: translateY(-1px); }
+.activity-card-top { display: flex; align-items: center; justify-content: space-between; }
+.activity-card-top small { color: #8c8e85; font-size: 10px; text-transform: capitalize; }
+.activity-card-btn strong { font-size: 14px; font-weight: 650; color: #252923; }
+.activity-meta-list { display: flex; flex-wrap: wrap; gap: 10px; color: #676a61; font-size: 11px; }
+.activity-meta-list span { display: inline-flex; align-items: center; gap: 4px; }
+.activity-rsvp-foot { padding-top: 6px; border-top: 1px solid #efede7; color: #5d6858; font-size: 11px; font-weight: 600; }
+.form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.participant-checklist { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-height: 120px; overflow-y: auto; padding: 8px; background: #faf9f6; border: 1px solid #e4e1d8; border-radius: 9px; }
+.participant-check-item { display: flex; align-items: center; gap: 6px; font-size: 11.5px; cursor: pointer; }
+.activity-detail-body { display: grid; gap: 12px; margin-top: 12px; }
+.activity-detail-body h4 { margin: 4px 0 0; font-size: 12px; font-weight: 650; }
+.proposal-card { padding: 12px; background: #fff; border: 1px solid #d5ded0; border-left: 3px solid #61715d; border-radius: 10px; }
+.proposal-card-head { display: flex; align-items: center; gap: 6px; color: #4d664e; font-size: 12.5px; margin-bottom: 6px; }

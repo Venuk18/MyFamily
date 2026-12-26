@@ -163,12 +163,50 @@ async def assistant_chat(
         # Gracefully continue with family metadata if messaging tables are unavailable
         pass
 
+    # 3b. Load authorized family activities so assistant can answer activity/RSVP questions
+    activities_lines: list[str] = []
     try:
-        reply, found, valid_source_ids, model_used = await answer_family_question(
+        acts_res = (
+            supabase.table("family_activities")
+            .select("id, title, category, activity_date, start_time, location, status")
+            .eq("family_id", payload.family_id)
+            .order("activity_date")
+            .limit(20)
+            .execute()
+        )
+        act_rows = acts_res.data or []
+        if act_rows:
+            act_ids = [a["id"] for a in act_rows]
+            part_res = (
+                supabase.table("family_activity_participants")
+                .select("activity_id, user_id, rsvp_status")
+                .in_("activity_id", act_ids)
+                .execute()
+            )
+            rsvps_by_act: dict[str, list[str]] = {}
+            for p in (part_res.data or []):
+                uname = profiles_by_id.get(p["user_id"], "Member")
+                rsvps_by_act.setdefault(p["activity_id"], []).append(f"{uname}: {p['rsvp_status']}")
+
+            for a in act_rows:
+                rsvp_str = ", ".join(rsvps_by_act.get(a["id"], [])) or "no participants"
+                activities_lines.append(
+                    f"- {a['title']} ({a['category']}, status={a['status']}, date={a['activity_date']}, "
+                    f"time={a.get('start_time') or 'TBD'}, location={a.get('location') or 'TBD'}) | RSVPs: {rsvp_str}"
+                )
+    except APIError:
+        pass
+
+    member_directory = [{"id": uid, "name": name} for uid, name in profiles_by_id.items()]
+
+    try:
+        reply, found, valid_source_ids, proposal, model_used = await answer_family_question(
             family_id=payload.family_id,
             family_name=family_row["name"],
             family_description=family_row.get("description") or "",
             member_names=list(profiles_by_id.values()),
+            member_directory=member_directory,
+            activities_summary="\n".join(activities_lines),
             user_name=current_user.full_name or current_user.email,
             question=payload.question,
             messages=authorized_messages,
@@ -192,5 +230,6 @@ async def assistant_chat(
         found_in_family_data=found,
         source_message_ids=valid_source_ids,
         sources=sources,
+        activity_proposal=proposal,
         model_used=model_used,
     )

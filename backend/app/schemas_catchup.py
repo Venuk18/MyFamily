@@ -95,6 +95,19 @@ class AssistantSourceReference(BaseModel):
     snippet: str
 
 
+class ActivityProposal(BaseModel):
+    title: str
+    description: str = ""
+    category: str = "general"
+    activity_date: str | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    location: str | None = None
+    suggested_participant_ids: list[str] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=list)
+    ready_to_confirm: bool = False
+
+
 class AssistantChatRequest(BaseModel):
     family_id: str = Field(min_length=1, max_length=120)
     question: str = Field(min_length=2, max_length=1000)
@@ -108,4 +121,5 @@ class AssistantChatResponse(BaseModel):
     found_in_family_data: bool = True
     source_message_ids: list[str] = Field(default_factory=list)
     sources: list[AssistantSourceReference] = Field(default_factory=list)
+    activity_proposal: ActivityProposal | None = None
     model_used: str

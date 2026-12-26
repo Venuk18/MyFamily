@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routes import assistant, catchup, conversations, dev, families, invitations, profiles, voice
+from app.routes import activities, assistant, catchup, conversations, dev, families, invitations, profiles, voice
 
 settings = get_settings()
 
@@ -51,6 +51,7 @@ app.include_router(profiles.router)
 app.include_router(families.router)
 app.include_router(invitations.router)
 app.include_router(conversations.router)
+app.include_router(activities.router)
 app.include_router(catchup.router)
 app.include_router(assistant.router)
 app.include_router(voice.router)

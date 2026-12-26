@@ -5,6 +5,8 @@ import {
   AlertCircle,
   ArrowUpRight,
   Bot,
+  CalendarPlus,
+  Check,
   CircleHelp,
   Loader2,
   Megaphone,
@@ -13,8 +15,8 @@ import {
   UsersRound,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
-import { askFamilyAssistant, listFamilies } from "../lib/api";
-import type { AssistantChatResult } from "../lib/api";
+import { askFamilyAssistant, createFamilyActivity, listFamilies } from "../lib/api";
+import type { ActivityProposal, ActivityRecord, AssistantChatResult } from "../lib/api";
 import { useUiStore } from "../uiStore";
 
 const SUGGESTED_QUESTIONS = [
@@ -29,6 +31,8 @@ type AssistantTurn = {
   question: string;
   result?: AssistantChatResult;
   error?: string;
+  createdActivity?: ActivityRecord;
+  proposalDismissed?: boolean;
 };
 
 export function FamilyAssistantPage() {
@@ -97,6 +101,39 @@ export function FamilyAssistantPage() {
     setPendingQuestion(question);
     askMutation.mutate({ familyId: selectedFamily.id, question });
   }
+
+  const confirmActivityMutation = useMutation({
+    mutationFn: ({
+      turnId,
+      familyId,
+      proposal,
+    }: {
+      turnId: string;
+      familyId: string;
+      proposal: ActivityProposal;
+    }) =>
+      createFamilyActivity({
+        family_id: familyId,
+        title: proposal.title,
+        description: proposal.description,
+        category: proposal.category,
+        activity_date: proposal.activity_date!,
+        start_time: proposal.start_time ?? null,
+        end_time: proposal.end_time ?? null,
+        location: proposal.location ?? null,
+        status: "proposed",
+        participant_ids: proposal.suggested_participant_ids,
+        idempotency_key: turnId,
+      }),
+    onSuccess: (created, vars) => {
+      setTurnsByFamily((prev) => ({
+        ...prev,
+        [vars.familyId]: (prev[vars.familyId] ?? []).map((t) =>
+          t.id === vars.turnId ? { ...t, createdActivity: created } : t,
+        ),
+      }));
+    },
+  });
 
   if (familiesQuery.isPending) {
     return (
@@ -206,6 +243,71 @@ export function FamilyAssistantPage() {
                       <span>Family AI Assistant · {turn.result.family_name}</span>
                     </div>
                     <p>{turn.result.reply}</p>
+
+                    {turn.result.activity_proposal && !turn.proposalDismissed && (
+                      <div className="proposal-card">
+                        <div className="proposal-card-head">
+                          <CalendarPlus size={15} />
+                          <strong>Proposed Activity: {turn.result.activity_proposal.title}</strong>
+                        </div>
+                        <div className="activity-meta-list">
+                          <span>Date: {turn.result.activity_proposal.activity_date ?? "Needs date"}</span>
+                          {turn.result.activity_proposal.start_time && (
+                            <span>Time: {turn.result.activity_proposal.start_time}</span>
+                          )}
+                          {turn.result.activity_proposal.location && (
+                            <span>Location: {turn.result.activity_proposal.location}</span>
+                          )}
+                        </div>
+                        {turn.createdActivity ? (
+                          <div className="status-banner status-success" style={{ marginTop: 8, marginBottom: 0 }}>
+                            <Check size={14} /> Created &quot;{turn.createdActivity.title}&quot;.{" "}
+                            <Link to="/activities" className="text-link">View in Activities →</Link>
+                          </div>
+                        ) : turn.result.activity_proposal.ready_to_confirm &&
+                          turn.result.activity_proposal.activity_date ? (
+                          <div className="form-actions" style={{ marginTop: 8 }}>
+                            <button
+                              type="button"
+                              className="button button-dark"
+                              disabled={confirmActivityMutation.isPending}
+                              onClick={() =>
+                                confirmActivityMutation.mutate({
+                                  turnId: turn.id,
+                                  familyId: turn.result!.family_id,
+                                  proposal: turn.result!.activity_proposal!,
+                                })
+                              }
+                            >
+                              {confirmActivityMutation.isPending ? (
+                                <Loader2 size={14} className="spin" />
+                              ) : (
+                                <Check size={14} />
+                              )}
+                              Confirm &amp; Create Activity
+                            </button>
+                            <button
+                              type="button"
+                              className="button button-outline"
+                              onClick={() =>
+                                setTurnsByFamily((prev) => ({
+                                  ...prev,
+                                  [selectedFamily.id]: (prev[selectedFamily.id] ?? []).map((t) =>
+                                    t.id === turn.id ? { ...t, proposalDismissed: true } : t,
+                                  ),
+                                }))
+                              }
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="muted-copy" style={{ marginTop: 6 }}>
+                            Provide the missing details ({turn.result.activity_proposal.missing_fields.join(", ") || "date"}) to confirm creation.
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     {turn.result.sources.length > 0 && (
                       <div className="source-refs" aria-label="Source references">

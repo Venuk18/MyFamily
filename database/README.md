@@ -15,3 +15,5 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
    `messages` with RLS and Supabase Realtime.
 5. `migrations/005_profile_preferred_language.sql` — adds `preferred_language`
    (default `'en-IN'`) to `public.profiles`.
+6. `migrations/006_family_activities.sql` — creates `family_activities` and
+   `family_activity_participants` with RLS policies and Supabase Realtime.

@@ -3,10 +3,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
+import { useUiStore } from "../uiStore";
 import { FamilyAssistantPage } from "./FamilyAssistantPage";
 
 const listFamiliesMock = vi.fn();
 const askFamilyAssistantMock = vi.fn();
+const createFamilyActivityMock = vi.fn();
 
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
@@ -14,6 +16,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     ...actual,
     listFamilies: (...args: unknown[]) => listFamiliesMock(...args),
     askFamilyAssistant: (...args: unknown[]) => askFamilyAssistantMock(...args),
+    createFamilyActivity: (...args: unknown[]) => createFamilyActivityMock(...args),
   };
 });
 
@@ -33,6 +36,7 @@ function renderAssistant() {
 describe("FamilyAssistantPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    useUiStore.getState().setActiveFamilyId(null);
     listFamiliesMock.mockReset();
     askFamilyAssistantMock.mockReset();
     listFamiliesMock.mockResolvedValue([
@@ -122,5 +126,63 @@ describe("FamilyAssistantPage", () => {
       expect(askFamilyAssistantMock).toHaveBeenLastCalledWith("fam-2", "Any trip plans?");
     });
     expect(await screen.findByText("Coorg trip next month.")).toBeInTheDocument();
+  });
+
+  it("renders AI activity proposal and creates activity only after explicit confirmation", async () => {
+    askFamilyAssistantMock.mockResolvedValueOnce({
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      question: "Plan dinner on 2028-01-10",
+      reply: "I prepared a proposal for Family Dinner.",
+      found_in_family_data: true,
+      source_message_ids: [],
+      sources: [],
+      activity_proposal: {
+        title: "Family Dinner",
+        description: "Sunday dinner",
+        category: "dinner",
+        activity_date: "2028-01-10",
+        start_time: "19:00",
+        location: "Home",
+        suggested_participant_ids: ["u2"],
+        missing_fields: [],
+        ready_to_confirm: true,
+      },
+      model_used: "sarvam-105b-conversations",
+    });
+
+    createFamilyActivityMock.mockResolvedValueOnce({
+      id: "act-new",
+      family_id: "fam-1",
+      title: "Family Dinner",
+      description: "Sunday dinner",
+      category: "dinner",
+      activity_date: "2028-01-10",
+      status: "proposed",
+      created_by: "u1",
+      participants: [],
+    });
+
+    renderAssistant();
+    await screen.findByRole("heading", { name: /Family AI Assistant/i });
+
+    const input = screen.getByLabelText(/Ask a question about your family/i);
+    fireEvent.change(input, { target: { value: "Plan dinner on 2028-01-10" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
+
+    expect(await screen.findByText(/Proposed Activity: Family Dinner/i)).toBeInTheDocument();
+    expect(createFamilyActivityMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm & Create Activity/i }));
+    await waitFor(() => {
+      expect(createFamilyActivityMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          family_id: "fam-1",
+          title: "Family Dinner",
+          activity_date: "2028-01-10",
+        }),
+      );
+    });
+    expect(await screen.findByText(/Created "Family Dinner"/i)).toBeInTheDocument();
   });
 });

@@ -483,6 +483,7 @@ export type AssistantChatResult = {
   found_in_family_data: boolean;
   source_message_ids: string[];
   sources: AssistantSourceReference[];
+  activity_proposal?: ActivityProposal | null;
   model_used: string;
 };
 
@@ -494,4 +495,120 @@ export function askFamilyAssistant(
     method: "POST",
     body: JSON.stringify({ family_id: familyId, question }),
   });
+}
+
+
+export type ActivityCategory =
+  | "birthday"
+  | "dinner"
+  | "outing"
+  | "trip"
+  | "celebration"
+  | "meeting"
+  | "picnic"
+  | "general";
+
+export type ActivityStatus = "proposed" | "confirmed" | "cancelled" | "completed";
+export type RsvpStatus = "pending" | "accepted" | "declined";
+
+export type ActivityParticipant = {
+  user_id: string;
+  full_name: string;
+  username?: string | null;
+  avatar_url?: string | null;
+  rsvp_status: RsvpStatus;
+  responded_at?: string | null;
+};
+
+export type ActivityRecord = {
+  id: string;
+  family_id: string;
+  title: string;
+  description: string;
+  category: ActivityCategory;
+  activity_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
+  location?: string | null;
+  status: ActivityStatus;
+  created_by: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  participants: ActivityParticipant[];
+};
+
+export type ActivityProposal = {
+  title: string;
+  description: string;
+  category: ActivityCategory;
+  activity_date?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  location?: string | null;
+  suggested_participant_ids: string[];
+  missing_fields: string[];
+  ready_to_confirm: boolean;
+};
+
+export function listFamilyActivities(familyId: string): Promise<ActivityRecord[]> {
+  return apiFetch<ActivityRecord[]>(
+    `/api/v1/activities?family_id=${encodeURIComponent(familyId)}`,
+  );
+}
+
+export function createFamilyActivity(payload: {
+  family_id: string;
+  title: string;
+  description?: string;
+  category?: ActivityCategory;
+  activity_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
+  location?: string | null;
+  status?: "proposed" | "confirmed";
+  participant_ids?: string[];
+  idempotency_key?: string;
+}): Promise<ActivityRecord> {
+  return apiFetch<ActivityRecord>("/api/v1/activities", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateFamilyActivity(
+  activityId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    category?: ActivityCategory;
+    activity_date?: string;
+    start_time?: string | null;
+    end_time?: string | null;
+    location?: string | null;
+    status?: ActivityStatus;
+  },
+): Promise<ActivityRecord> {
+  return apiFetch<ActivityRecord>(`/api/v1/activities/${encodeURIComponent(activityId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function cancelFamilyActivity(activityId: string): Promise<ActivityRecord> {
+  return apiFetch<ActivityRecord>(`/api/v1/activities/${encodeURIComponent(activityId)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export function respondToActivityInvitation(
+  activityId: string,
+  rsvpStatus: "accepted" | "declined",
+): Promise<ActivityRecord> {
+  return apiFetch<ActivityRecord>(
+    `/api/v1/activities/${encodeURIComponent(activityId)}/participants/me`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ rsvp_status: rsvpStatus }),
+    },
+  );
 }

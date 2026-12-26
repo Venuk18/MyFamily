@@ -1,0 +1,203 @@
+import json
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services.sarvam import SarvamTimeoutError
+from app.supabase_client import get_supabase_admin
+from tests.test_conversations_and_dev import MessagingFakeSupabase
+
+client = TestClient(app)
+
+
+class ActivitiesFakeSupabase(MessagingFakeSupabase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.db["families"] = [
+            {"id": "fam-1", "name": "The Sharmas", "description": "Family"},
+            {"id": "fam-2", "name": "Other Family", "description": "Other"},
+        ]
+        self.db["family_members"] = [
+            {"id": "fm-1", "family_id": "fam-1", "user_id": "user-1", "role": "owner"},
+            {"id": "fm-2", "family_id": "fam-1", "user_id": "user-2", "role": "member"},
+            {"id": "fm-3", "family_id": "fam-2", "user_id": "user-3", "role": "owner"},
+        ]
+        self.db["family_activities"] = []
+        self.db["family_activity_participants"] = []
+
+
+def _auth(token: str = "token-owner") -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_activities_auth_and_family_isolation() -> None:
+    fake = ActivitiesFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        assert client.get("/api/v1/activities?family_id=fam-1").status_code == 401
+        assert client.post("/api/v1/activities", json={"family_id": "fam-1", "title": "Dinner", "activity_date": "2027-01-10"}).status_code == 401
+
+        assert client.get("/api/v1/activities?family_id=fam-1", headers=_auth("token-outsider")).status_code == 403
+        assert (
+            client.post(
+                "/api/v1/activities",
+                headers=_auth("token-outsider"),
+                json={"family_id": "fam-1", "title": "Dinner", "activity_date": "2027-01-10"},
+            ).status_code
+            == 403
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_create_activity_participants_rsvp_edit_cancel_and_idempotency() -> None:
+    fake = ActivitiesFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        # Invalid date rejected
+        bad_date = client.post(
+            "/api/v1/activities",
+            headers=_auth("token-owner"),
+            json={"family_id": "fam-1", "title": "Dinner", "activity_date": "not-a-date"},
+        )
+        assert bad_date.status_code == 422
+
+        # Non-family participant rejected
+        bad_part = client.post(
+            "/api/v1/activities",
+            headers=_auth("token-owner"),
+            json={
+                "family_id": "fam-1",
+                "title": "Dinner",
+                "activity_date": "2027-01-10",
+                "participant_ids": ["user-3"],
+            },
+        )
+        assert bad_part.status_code == 400
+
+        # Valid creation with duplicate participant_ids deduplicated + idempotency_key
+        payload = {
+            "family_id": "fam-1",
+            "title": "Sunday Family Dinner",
+            "category": "dinner",
+            "activity_date": "2027-01-10",
+            "start_time": "19:30",
+            "location": "At home",
+            "participant_ids": ["user-2", "user-2"],
+            "idempotency_key": "idem-1",
+        }
+        r1 = client.post("/api/v1/activities", headers=_auth("token-owner"), json=payload)
+        assert r1.status_code == 201
+        act = r1.json()
+        act_id = act["id"]
+        assert len(act["participants"]) == 2  # user-1 (creator) + user-2 (deduplicated)
+
+        # Idempotent retry returns the same single activity
+        r2 = client.post("/api/v1/activities", headers=_auth("token-owner"), json=payload)
+        assert r2.status_code == 201
+        assert r2.json()["id"] == act_id
+        assert len(fake.db["family_activities"]) == 1
+
+        # Invited member responds to their own invitation
+        rsvp = client.patch(
+            f"/api/v1/activities/{act_id}/participants/me",
+            headers=_auth("token-member"),
+            json={"rsvp_status": "accepted"},
+        )
+        assert rsvp.status_code == 200
+        u2_part = next(p for p in rsvp.json()["participants"] if p["user_id"] == "user-2")
+        assert u2_part["rsvp_status"] == "accepted"
+
+        # Non-creator member cannot edit or cancel
+        assert (
+            client.patch(
+                f"/api/v1/activities/{act_id}",
+                headers=_auth("token-member"),
+                json={"title": "Hijacked"},
+            ).status_code
+            == 403
+        )
+        assert client.post(f"/api/v1/activities/{act_id}/cancel", headers=_auth("token-member")).status_code == 403
+
+        # Creator can cancel
+        cancelled = client.post(f"/api/v1/activities/{act_id}/cancel", headers=_auth("token-owner"))
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancelled"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_ai_proposal_does_not_write_before_confirmation_and_handles_failure() -> None:
+    fake = ActivitiesFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        proposal_payload = json.dumps(
+            {
+                "reply": "Great! I prepared a Family Dinner proposal for 2027-01-10. Please confirm to create it.",
+                "found_in_family_data": True,
+                "source_message_ids": [],
+                "activity_proposal": {
+                    "title": "Family Dinner",
+                    "description": "Sunday dinner together",
+                    "category": "dinner",
+                    "activity_date": "2027-01-10",
+                    "start_time": "19:00",
+                    "location": "At home",
+                    "suggested_participant_ids": ["user-2", "outsider-id"],
+                    "missing_fields": [],
+                    "ready_to_confirm": True,
+                },
+            }
+        )
+        with patch(
+            "app.services.catchup.call_sarvam_chat",
+            new=AsyncMock(return_value=(proposal_payload, "sarvam-105b-conversations")),
+        ):
+            res = client.post(
+                "/api/v1/assistant/chat",
+                headers=_auth("token-owner"),
+                json={"family_id": "fam-1", "question": "Let's plan a family dinner on 2027-01-10."},
+            )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["activity_proposal"]["ready_to_confirm"] is True
+        # Outsider ID stripped
+        assert body["activity_proposal"]["suggested_participant_ids"] == ["user-2"]
+        # CRITICAL: No DB record created before explicit confirmation!
+        assert len(fake.db["family_activities"]) == 0
+
+        # Provider failure does not create accidental activities
+        with patch(
+            "app.services.catchup.call_sarvam_chat",
+            new=AsyncMock(side_effect=SarvamTimeoutError("timeout")),
+        ):
+            err = client.post(
+                "/api/v1/assistant/chat",
+                headers=_auth("token-owner"),
+                json={"family_id": "fam-1", "question": "Plan picnic"},
+            )
+            assert err.status_code == 504
+        assert len(fake.db["family_activities"]) == 0
+
+        # Confirmed proposal creates exactly one activity
+        prop = body["activity_proposal"]
+        create_res = client.post(
+            "/api/v1/activities",
+            headers=_auth("token-owner"),
+            json={
+                "family_id": "fam-1",
+                "title": prop["title"],
+                "description": prop["description"],
+                "category": prop["category"],
+                "activity_date": prop["activity_date"],
+                "start_time": prop["start_time"],
+                "location": prop["location"],
+                "participant_ids": prop["suggested_participant_ids"],
+                "idempotency_key": "ai-turn-1",
+            },
+        )
+        assert create_res.status_code == 201
+        assert len(fake.db["family_activities"]) == 1
+    finally:
+        app.dependency_overrides.clear()
