@@ -940,6 +940,35 @@ export function ActivitiesPage() {
                   </button>
                 </form>
               )}
+              {(() => {
+                const votes = (contributionsQuery.data ?? []).filter((c) => c.contribution_type === "vote");
+                if (votes.length === 0) return null;
+                const tally = new Map<string, number>();
+                for (const v of votes) {
+                  const key = v.content.trim();
+                  tally.set(key, (tally.get(key) ?? 0) + 1);
+                }
+                const entries = Array.from(tally.entries()).sort((a, b) => b[1] - a[1]);
+                return (
+                  <div className="vote-tally-box">
+                    <strong style={{ fontSize: 12 }}>Live Vote Tally ({votes.length})</strong>
+                    {entries.map(([label, count]) => {
+                      const pct = Math.round((count / votes.length) * 100);
+                      return (
+                        <div key={label} className="vote-tally-row">
+                          <div className="vote-tally-head">
+                            <span>{label}</span>
+                            <span>{count} ({pct}%)</span>
+                          </div>
+                          <div className="vote-tally-bar">
+                            <div className="vote-tally-fill" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
               {(contributionsQuery.data ?? []).length === 0 ? (
                 <p className="muted-copy" style={{ marginTop: 6 }}>
                   No ideas or votes yet. Be the first to contribute!

@@ -534,6 +534,12 @@ export function GamesPage() {
                   <span className="role-badge role-owner">{q.points} pts</span>
                 </div>
               </div>
+              <div className="game-progress-track" aria-label="Game progress">
+                <div
+                  className="game-progress-fill"
+                  style={{ width: `${Math.min(100, Math.round((q.round_number / Math.max(1, game.total_rounds)) * 100))}%` }}
+                />
+              </div>
               <p style={{ fontSize: 16, fontWeight: 600, marginTop: 10 }}>{q.prompt}</p>
 
               {isTextMechanic ? (
@@ -711,10 +717,15 @@ export function GamesPage() {
         })()}
 
         {game.status === "completed" && (
-          <div className="activities-sections">
+          <motion.div
+            className="activities-sections"
+            initial={prefersReduced ? false : { opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.3 }}
+          >
             <section className="panel form-panel game-winner-banner">
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <Trophy size={24} aria-hidden="true" />
+                <Trophy size={26} aria-hidden="true" />
                 <div>
                   <h3>
                     {game.winners.length > 0
@@ -728,6 +739,17 @@ export function GamesPage() {
                   </p>
                 </div>
               </div>
+              {game.leaderboard.length > 0 && (
+                <div className="winner-podium">
+                  {game.leaderboard.slice(0, 3).map((entry) => (
+                    <div key={entry.user_id} className={`winner-podium-card surface-3d ${entry.rank === 1 ? "winner-podium-first" : ""}`}>
+                      <span className="role-badge role-owner">#{entry.rank}</span>
+                      <strong>{entry.full_name}</strong>
+                      <span>{entry.score} pts</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="form-actions" style={{ marginTop: 12 }}>
                 <button type="button" className="button button-dark" onClick={() => navigate("/games")}>
                   Play Another Game
@@ -735,7 +757,7 @@ export function GamesPage() {
               </div>
             </section>
             <LeaderboardSection scores={game.leaderboard} />
-          </div>
+          </motion.div>
         )}
 
         {game.status === "cancelled" && (

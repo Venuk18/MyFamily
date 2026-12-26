@@ -28,6 +28,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { DevAccountSwitcher } from "./components/DevAccountSwitcher";
+import { CompanionOrb } from "./components/CompanionOrb";
 import { useAuth } from "./context/AuthContext";
 import {
   CURRENT_DEMO_USER_ID,
@@ -376,6 +377,10 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
             <strong>{routeLabel}</strong>
           </div>
           <div className="topbar-actions">
+            <Link to="/assistant" className="topbar-ai-pill surface-3d">
+              <Sparkles size={13} aria-hidden="true" />
+              <span>AI Companion</span>
+            </Link>
             <div className="service-status">
               <HealthIndicator />
             </div>
@@ -398,6 +403,29 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
         <div className={`page-container ${location.pathname === "/chat" ? "page-container-chat" : ""}`}>
           {children}
         </div>
+
+        <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
+          <NavLink to="/" end className={({ isActive }) => `mobile-bottom-link ${isActive ? "mobile-bottom-active" : ""}`}>
+            <Home size={18} />
+            <span>Home</span>
+          </NavLink>
+          <NavLink to="/chat" className={({ isActive }) => `mobile-bottom-link ${isActive ? "mobile-bottom-active" : ""}`}>
+            <MessageCircle size={18} />
+            <span>Chat</span>
+          </NavLink>
+          <NavLink to="/assistant" className={({ isActive }) => `mobile-bottom-link mobile-bottom-ai ${isActive ? "mobile-bottom-active" : ""}`}>
+            <Sparkles size={18} />
+            <span>Assistant</span>
+          </NavLink>
+          <NavLink to="/games" className={({ isActive }) => `mobile-bottom-link ${isActive ? "mobile-bottom-active" : ""}`}>
+            <Gamepad2 size={18} />
+            <span>Games</span>
+          </NavLink>
+          <NavLink to="/activities" className={({ isActive }) => `mobile-bottom-link ${isActive ? "mobile-bottom-active" : ""}`}>
+            <CalendarDays size={18} />
+            <span>Activities</span>
+          </NavLink>
+        </nav>
       </main>
       <DevAccountSwitcher />
     </div>
@@ -446,20 +474,44 @@ function RealDashboard() {
         </div>
       </div>
 
-      <section className="catchup-card" style={{ marginBottom: 22 }}>
-        <div className="catchup-orbit orbit-one" />
-        <div className="catchup-orbit orbit-two" />
-        <div className="catchup-content">
-          <div className="catchup-tag"><Sparkles size={14} /> CATCH-UP AI</div>
-          <h2>Catch up on what you missed<br />in seconds.</h2>
-          <p>
-            {totalUnread > 0
-              ? `You have ${totalUnread} unread messages across your family & friends groups.`
-              : "Summarize decisions, tasks, and updates from any of your authorized chats."}
-          </p>
-          <Link to="/catch-up" className="button button-light">
-            Open Catch-Up AI <ArrowRight size={16} />
-          </Link>
+      <section className="panel companion-hero" style={{ marginBottom: 22, padding: 22 }}>
+        <div className="companion-hero-grid">
+          <div className="companion-orb-column">
+            <CompanionOrb
+              state="idle"
+              size="lg"
+              onClick={() => navigate("/assistant")}
+            />
+          </div>
+          <div className="companion-hero-content">
+            <div className="catchup-tag"><Sparkles size={14} /> MYFAMILY INTERACTIVE STUDIO</div>
+            <h2 style={{ margin: "6px 0 6px", fontFamily: "Georgia, serif", fontSize: "clamp(22px, 2.6vw, 28px)", fontWeight: 500 }}>
+              Bring your circle together today.
+            </h2>
+            <p className="muted-copy" style={{ margin: 0, fontSize: 13 }}>
+              {totalUnread > 0
+                ? `You have ${totalUnread} unread messages across your groups — catch up, launch a live game, or co-create an activity.`
+                : "Launch a multiplayer game, co-write a story, or ask your AI companion what your group should do next."}
+            </p>
+            <div className="companion-launchers">
+              <button type="button" className="companion-launcher-card surface-3d" onClick={() => navigate("/assistant")}>
+                <Sparkles size={16} aria-hidden="true" />
+                <div><strong>Ask Companion</strong><span>Ideas, plans &amp; stories</span></div>
+              </button>
+              <button type="button" className="companion-launcher-card surface-3d" onClick={() => navigate("/games")}>
+                <Gamepad2 size={16} aria-hidden="true" />
+                <div><strong>Play a Game</strong><span>Live multiplayer rooms</span></div>
+              </button>
+              <button type="button" className="companion-launcher-card surface-3d" onClick={() => navigate("/activities")}>
+                <CalendarDays size={16} aria-hidden="true" />
+                <div><strong>Activities</strong><span>Vote &amp; plan together</span></div>
+              </button>
+              <button type="button" className="companion-launcher-card surface-3d" onClick={() => navigate("/catch-up")}>
+                <MessageCircle size={16} aria-hidden="true" />
+                <div><strong>Catch-Up AI</strong><span>{totalUnread > 0 ? `${totalUnread} unread` : "Summarize chats"}</span></div>
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -477,7 +529,7 @@ function RealDashboard() {
                 <button
                   key={fg.id}
                   type="button"
-                  className="member-card-row"
+                  className="member-card-row surface-3d"
                   style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
                   onClick={() => {
                     setActiveFamilyId(fg.id);
@@ -508,7 +560,7 @@ function RealDashboard() {
                 <button
                   key={fg.id}
                   type="button"
-                  className="member-card-row"
+                  className="member-card-row surface-3d"
                   style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
                   onClick={() => {
                     setActiveFamilyId(fg.id);
