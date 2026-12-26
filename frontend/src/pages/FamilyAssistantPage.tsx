@@ -540,6 +540,12 @@ export function FamilyAssistantPage() {
                               >
                                 Dismiss
                               </button>
+                              {(["quick_game", "bonding_game", "group_challenge"].includes(actProp.activity_type ?? "") ||
+                                /who knows/i.test(actProp.title)) && (
+                                <Link to="/games" className="button button-outline">
+                                  Play Live Game →
+                                </Link>
+                              )}
                             </div>
                           ) : (
                             <p className="muted-copy" style={{ marginTop: 6 }}>

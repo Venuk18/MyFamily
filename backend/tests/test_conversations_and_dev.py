@@ -22,6 +22,11 @@ class MessagingFakeSupabase(FakeSupabase):
         self.db["family_activity_participants"] = []
         self.db["family_tasks"] = []
         self.db["family_notifications"] = []
+        self.db["game_sessions"] = []
+        self.db["game_session_players"] = []
+        self.db["game_questions"] = []
+        self.db["game_answers"] = []
+        self.db["game_scores"] = []
         self.db["profiles"] = [
             {"id": "user-1", "email": "owner@example.com", "username": "rajesh", "full_name": "Rajesh Sharma"},
             {"id": "user-2", "email": "member@example.com", "username": "arjun", "full_name": "Arjun Sharma"},

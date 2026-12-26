@@ -21,3 +21,6 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
    and `family_notifications` with RLS policies and Supabase Realtime.
 8. `migrations/008_activity_participation_policy.sql` — adds `participation_policy`
    (`'open'` / `'invite_only'`) to `family_activities` and open-join RLS policy.
+9. `migrations/009_multiplayer_games.sql` — creates `game_sessions`,
+   `game_session_players`, `game_questions`, `game_answers`, and `game_scores`
+   with RLS policies and Supabase Realtime.

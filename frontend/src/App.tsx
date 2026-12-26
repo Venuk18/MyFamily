@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  Gamepad2,
   Heart,
   HeartHandshake,
   Home,
@@ -44,6 +45,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { FamilyAssistantPage } from "./pages/FamilyAssistantPage";
 import { FamilyMembersPage } from "./pages/FamilyMembersPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
+import { GamesPage } from "./pages/GamesPage";
 import { HomePage } from "./pages/HomePage";
 import { JoinFamilyPage } from "./pages/JoinFamilyPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -70,6 +72,7 @@ const realNavigation = [
   { label: "Catch-Up AI", path: "/catch-up", icon: Sparkles, accent: true },
   { label: "Family Assistant", path: "/assistant", icon: CircleHelp },
   { label: "Activities", path: "/activities", icon: CalendarDays },
+  { label: "Games", path: "/games", icon: Gamepad2 },
   { label: "Tasks", path: "/tasks", icon: CheckSquare },
   { label: "Groups & Members", path: "/members", icon: UsersRound },
   { label: "Create Group", path: "/families/new", icon: Plus },
@@ -147,6 +150,8 @@ function App() {
                 <Route path="/catch-up" element={<RealCatchUpPage />} />
                 <Route path="/assistant" element={<FamilyAssistantPage />} />
                 <Route path="/activities" element={<ActivitiesPage />} />
+                <Route path="/games" element={<GamesPage />} />
+                <Route path="/games/:sessionId" element={<GamesPage />} />
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/members" element={<FamilyMembersPage />} />
                 <Route path="/families/new" element={<CreateFamilyPage />} />
