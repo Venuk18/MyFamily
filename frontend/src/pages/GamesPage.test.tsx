@@ -324,4 +324,18 @@ describe("GamesPage", () => {
       });
     });
   });
+
+  it("opens 3D Rock-Paper-Scissors solo arena and 3D Mystery Spin Wheel room", async () => {
+    renderGames("/games");
+    expect(await screen.findByText(/3D Rock-Paper-Scissors Arena/i)).toBeInTheDocument();
+    expect(screen.getByText(/3D Mystery Spin Wheel Room/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Play Solo vs AI/i }));
+    expect(await screen.findByText(/Quick Solo Match vs MyFamily AI Companion/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Rock \(Crushes Scissors\)/i }));
+    expect(await screen.findByText(/^VS$/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Spin Solo/i }));
+    expect(await screen.findByRole("button", { name: /Spin the 3D Wheel/i })).toBeInTheDocument();
+  });
 });

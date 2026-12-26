@@ -19,6 +19,8 @@ import {
   X,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { RockPaperScissors3DRoom } from "../components/games/RockPaperScissors3DRoom";
+import { SpinWheel3DRoom } from "../components/games/SpinWheel3DRoom";
 import { useAuth } from "../context/AuthContext";
 import {
   advanceGameRound,
@@ -80,7 +82,91 @@ export function GamesPage() {
   const [localTimer, setLocalTimer] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [createKey, setCreateKey] = useState(() => `game-${Date.now()}`);
+  const [activeSoloRoom, setActiveSoloRoom] = useState<"rps" | "spin" | null>(null);
   const prefersReduced = useReducedMotion();
+
+  const launchPresetRoomMutation = useMutation({
+    mutationFn: (room: "rps" | "spin") => {
+      const others = (membersQuery.data ?? []).filter((m) => m.user_id !== user?.id).map((m) => m.user_id);
+      if (room === "rps") {
+        return createGameSession({
+          family_id: familyId!,
+          title: "3D Rock-Paper-Scissors Arena",
+          description: "Pick Rock, Paper, or Scissors in secret and clash in 3D!",
+          category: "quick_game",
+          game_type: "rock_paper_scissors",
+          difficulty: "easy",
+          estimated_duration_minutes: 5,
+          host_personality: hostPersonality,
+          instructions: ["Lock in Rock, Paper, or Scissors before the reveal."],
+          rules: ["Rock beats Scissors, Paper beats Rock, Scissors beats Paper."],
+          questions: [1, 2, 3].map((r) => ({
+            round_number: r,
+            prompt: `Round ${r}: Choose your 3D hand!`,
+            response_type: "voting",
+            options: ["Rock", "Paper", "Scissors"],
+            explanation: "3D Rock-Paper-Scissors Showdown!",
+            points: 100,
+            time_limit_seconds: 25,
+          })),
+          invited_user_ids: others,
+          min_players: 2,
+          idempotency_key: `rps-${Date.now()}`,
+        });
+      }
+      return createGameSession({
+        family_id: familyId!,
+        title: "3D Mystery Spin Wheel Room",
+        description: "Spin the 3D wheel and complete playful challenges together!",
+        category: "party_game",
+        game_type: "spin_wheel_challenge",
+        difficulty: "easy",
+        estimated_duration_minutes: 10,
+        host_personality: hostPersonality,
+        instructions: ["Spin the 3D wheel, then submit your response."],
+        rules: ["Every creative response earns points!"],
+        questions: [
+          {
+            round_number: 1,
+            prompt: "Spin the wheel and share a 1-sentence funny memory from this year!",
+            response_type: "creative_response",
+            options: [],
+            explanation: "Great story!",
+            points: 100,
+            time_limit_seconds: 45,
+          },
+          {
+            round_number: 2,
+            prompt: "Spin again! Pitch a theme for this weekend's hangout.",
+            response_type: "creative_response",
+            options: [],
+            explanation: "Awesome hangout pitch!",
+            points: 100,
+            time_limit_seconds: 45,
+          },
+          {
+            round_number: 3,
+            prompt: "Final spin! Give a quick shoutout to someone in the group.",
+            response_type: "creative_response",
+            options: [],
+            explanation: "Heartwarming shoutout!",
+            points: 120,
+            time_limit_seconds: 45,
+          },
+        ],
+        invited_user_ids: others,
+        min_players: 2,
+        idempotency_key: `spin-${Date.now()}`,
+      });
+    },
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: ["game-sessions", familyId] });
+      navigate(`/games/${created.id}`);
+    },
+    onError: (err) => {
+      setFeedback({ type: "error", text: err instanceof Error ? err.message : "Could not create 3D room." });
+    },
+  });
 
   const familiesQuery = useQuery({ queryKey: ["families"], queryFn: listFamilies });
   const families = familiesQuery.data ?? [];
@@ -542,7 +628,28 @@ export function GamesPage() {
               </div>
               <p style={{ fontSize: 16, fontWeight: 600, marginTop: 10 }}>{q.prompt}</p>
 
-              {isTextMechanic ? (
+              {game.game_type === "spin_wheel_challenge" && (
+                <div style={{ marginTop: 12 }}>
+                  <SpinWheel3DRoom mode="multiplayer" promptOverride={q.prompt} />
+                </div>
+              )}
+
+              {game.game_type === "rock_paper_scissors" ? (
+                <RockPaperScissors3DRoom
+                  mode="multiplayer"
+                  selectedIndex={game.my_answer_option_index}
+                  disabled={answerDisabled}
+                  roundPhase={game.round_phase}
+                  roundAnswers={game.round_answers}
+                  onPickMove={(idx) =>
+                    answerMutation.mutate({
+                      sid: game.id,
+                      qid: q.id,
+                      idx,
+                    })
+                  }
+                />
+              ) : isTextMechanic ? (
                 <div style={{ marginTop: 12 }}>
                   <textarea
                     rows={3}
@@ -799,6 +906,83 @@ export function GamesPage() {
         <div className={`status-banner ${feedback.type === "error" ? "status-error" : "status-success"}`} role="alert">
           {feedback.text}
         </div>
+      )}
+
+      <section className="panel form-panel" aria-label="3D Interactive Game Rooms">
+        <div className="panel-heading">
+          <div>
+            <h3>3D Interactive Game Rooms</h3>
+            <span className="muted-copy" style={{ fontSize: 12 }}>
+              Jump into instant 3D solo practice or host a live multiplayer room for {selectedFamily.name}.
+            </span>
+          </div>
+        </div>
+        <div className="rooms-3d-grid" style={{ marginTop: 12 }}>
+          <div className="room-3d-card surface-3d">
+            <div className="room-3d-head">
+              <span className="rps-emoji-3d" aria-hidden="true">🪨📄✂️</span>
+              <div>
+                <strong>3D Rock-Paper-Scissors Arena</strong>
+                <p className="muted-copy" style={{ margin: "2px 0 0", fontSize: 12 }}>
+                  Tactile 3D gesture cards &amp; simultaneous showdown reveal.
+                </p>
+              </div>
+            </div>
+            <div className="form-actions" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="button button-dark"
+                disabled={launchPresetRoomMutation.isPending}
+                onClick={() => launchPresetRoomMutation.mutate("rps")}
+              >
+                Host Multiplayer Room
+              </button>
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => setActiveSoloRoom((curr) => (curr === "rps" ? null : "rps"))}
+              >
+                {activeSoloRoom === "rps" ? "Hide Solo Arena" : "Play Solo vs AI"}
+              </button>
+            </div>
+          </div>
+
+          <div className="room-3d-card surface-3d">
+            <div className="room-3d-head">
+              <span className="rps-emoji-3d" aria-hidden="true">🎡</span>
+              <div>
+                <strong>3D Mystery Spin Wheel Room</strong>
+                <p className="muted-copy" style={{ margin: "2px 0 0", fontSize: 12 }}>
+                  Animated 3D wheel with story twists, hot takes &amp; group dares.
+                </p>
+              </div>
+            </div>
+            <div className="form-actions" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="button button-dark"
+                disabled={launchPresetRoomMutation.isPending}
+                onClick={() => launchPresetRoomMutation.mutate("spin")}
+              >
+                Host Multiplayer Room
+              </button>
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => setActiveSoloRoom((curr) => (curr === "spin" ? null : "spin"))}
+              >
+                {activeSoloRoom === "spin" ? "Hide Spin Wheel" : "Spin Solo"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {activeSoloRoom === "rps" && (
+        <RockPaperScissors3DRoom mode="solo" onClose={() => setActiveSoloRoom(null)} />
+      )}
+      {activeSoloRoom === "spin" && (
+        <SpinWheel3DRoom mode="solo" onClose={() => setActiveSoloRoom(null)} />
       )}
 
       <section className="panel form-panel">
