@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
-import { BookOpen, Loader2, Sparkles, X } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, Loader2, Sparkles, X } from "lucide-react";
 import { contributeToStory, listFamilyStories } from "../../lib/api";
 
 type StoryLibraryPanelProps = {
@@ -23,6 +23,37 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
   const [contribution, setContribution] = useState("");
   const [twistPrompt, setTwistPrompt] = useState("");
   const [withAiNext, setWithAiNext] = useState(true);
+  const [chapterIndex, setChapterIndex] = useState<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = dialogRef.current;
+    dialog?.querySelector<HTMLButtonElement>("button")?.focus();
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") closeRef.current();
+      if (event.key !== "Tab" || !dialog) return;
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]',
+      ));
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      previous?.focus();
+    };
+  }, []);
 
   const contributeMutation = useMutation({
     mutationFn: ({ storyId }: { storyId: string }) =>
@@ -34,6 +65,7 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
     onSuccess: async () => {
       setContribution("");
       setTwistPrompt("");
+      setChapterIndex(null);
       await queryClient.invalidateQueries({ queryKey: ["family-stories", familyId] });
     },
   });
@@ -49,7 +81,7 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Collaborative stories">
-      <div className="panel modal-card" style={{ width: "min(620px, 100%)", maxHeight: "88vh", overflowY: "auto" }}>
+      <div className="panel modal-card story-library-card" ref={dialogRef}>
         <div className="panel-heading">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <BookOpen size={16} aria-hidden="true" />
@@ -87,7 +119,7 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
                     key={st.id}
                     type="button"
                     className={`question-chip ${selectedStory?.id === st.id ? "discovery-chip-active" : ""}`}
-                    onClick={() => setActiveStoryId(st.id)}
+                    onClick={() => { setActiveStoryId(st.id); setChapterIndex(null); }}
                   >
                     {st.title}
                   </button>
@@ -96,7 +128,7 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
             )}
 
             {selectedStory && (
-              <div style={{ display: "grid", gap: 10 }}>
+              <div className="story-reader">
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                   <strong>{selectedStory.title}</strong>
                   <span className="role-badge role-member">Fictional · {selectedStory.genre}</span>
@@ -104,21 +136,42 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
                 </div>
                 {selectedStory.premise && <p className="muted-copy">{selectedStory.premise}</p>}
 
-                <div style={{ display: "grid", gap: 8 }}>
-                  {selectedStory.chapters.map((ch) => (
+                {selectedStory.chapters.length > 1 && (
+                  <nav className="story-chapter-nav" aria-label="Chapter navigation">
+                    <button type="button" className="button button-outline"
+                      onClick={() => setChapterIndex(Math.max(0, (chapterIndex ?? 0) - 1))}
+                      disabled={chapterIndex === null || chapterIndex === 0}>
+                      <ChevronLeft size={15} aria-hidden="true" /> Previous
+                    </button>
+                    <select aria-label="Read chapter" value={chapterIndex ?? "all"}
+                      onChange={(e) => setChapterIndex(e.target.value === "all" ? null : Number(e.target.value))}>
+                      <option value="all">All chapters</option>
+                      {selectedStory.chapters.map((ch, index) => (
+                        <option key={ch.id} value={index}>Chapter {ch.chapter_number}</option>
+                      ))}
+                    </select>
+                    <button type="button" className="button button-outline"
+                      onClick={() => setChapterIndex(chapterIndex === null ? 0 : chapterIndex + 1)}
+                      disabled={chapterIndex === selectedStory.chapters.length - 1}>
+                      Next <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                  </nav>
+                )}
+                <div className="story-chapters">
+                  {selectedStory.chapters.map((ch, index) => (chapterIndex === null || chapterIndex === index) && (
                     <motion.div
                       key={ch.id}
-                      className="proposal-card surface-3d"
-                      style={{ borderLeftColor: ch.is_ai_generated ? "#61715d" : "#c8795e" }}
+                      className="story-chapter"
+                      style={{ borderLeft: `3px solid ${ch.is_ai_generated ? "#61715d" : "#c8795e"}` }}
                       initial={prefersReduced ? false : { opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.2 }}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, marginBottom: 4 }}>
+                      <div className="story-chapter-head">
                         <strong>Chapter {ch.chapter_number} · {ch.author_name}</strong>
                         <span>{ch.is_ai_generated ? "AI Storyteller" : "Member Contribution"}</span>
                       </div>
-                      <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, whiteSpace: "pre-wrap" }}>{ch.content}</p>
+                      <p style={{ whiteSpace: "pre-wrap" }}>{ch.content}</p>
                       {ch.twist_prompt && (
                         <p className="muted-copy" style={{ marginTop: 6, fontSize: 12 }}>
                           <strong>Next twist idea:</strong> {ch.twist_prompt}
@@ -138,8 +191,8 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
                   )}
                   <label className="field">
                     <span>Add your chapter or twist</span>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={4}
                       required
                       placeholder="Write what happens next in this fictional story..."
                       value={contribution}
@@ -163,6 +216,7 @@ export function StoryLibraryPanel({ familyId, familyName, onClose }: StoryLibrar
                     />
                     <span>Also generate an AI continuation chapter</span>
                   </label>
+                  {contributeMutation.isSuccess && <div className="status-banner status-success" role="status">Chapter added to the story.</div>}
                   <button type="submit" className="button button-dark" disabled={contributeMutation.isPending}>
                     {contributeMutation.isPending ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
                     {contributeMutation.isPending ? "Adding chapter..." : "Add Chapter"}

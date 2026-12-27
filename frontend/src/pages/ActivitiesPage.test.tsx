@@ -11,6 +11,8 @@ const listMembersMock = vi.fn();
 const createActivityMock = vi.fn();
 const respondRsvpMock = vi.fn();
 const inviteParticipantsMock = vi.fn();
+const listContributionsMock = vi.fn();
+const addContributionMock = vi.fn();
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ user: { id: "u1", email: "arjun@example.com" }, loading: false }),
@@ -20,6 +22,8 @@ vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
   return {
     ...actual,
+    listActivityContributions: (...args: unknown[]) => listContributionsMock(...args),
+    addActivityContribution: (...args: unknown[]) => addContributionMock(...args),
     listFamilies: (...args: unknown[]) => listFamiliesMock(...args),
     listFamilyMembers: (...args: unknown[]) => listMembersMock(...args),
     listFamilyActivities: (...args: unknown[]) => listActivitiesMock(...args),
@@ -45,6 +49,8 @@ function renderActivities() {
 describe("ActivitiesPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    listContributionsMock.mockReset().mockResolvedValue([]);
+    addContributionMock.mockReset();
     listFamiliesMock.mockResolvedValue([
       { id: "fam-1", name: "The Sharmas", kind: "family", created_by: "u1", role: "owner", member_count: 2 },
     ]);
@@ -70,6 +76,20 @@ describe("ActivitiesPage", () => {
         ],
       },
     ]);
+  });
+
+  it("votes on a member idea through the contribution API", async () => {
+    listContributionsMock.mockResolvedValue([
+      { id: "idea-1", activity_id: "act-1", user_id: "u2", user_name: "Priya",
+        contribution_type: "idea", content: "Bring dessert", created_at: "2028-01-01" },
+    ]);
+    addContributionMock.mockResolvedValue({ id: "vote-1" });
+    renderActivities();
+    fireEvent.click(await screen.findByRole("button", { name: /Sunday Family Dinner/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Vote" }));
+    await waitFor(() => expect(addContributionMock).toHaveBeenCalledWith("act-1", {
+      contribution_type: "vote", content: "Bring dessert", option_key: "bring dessert",
+    }));
   });
 
   it("renders upcoming activities, pending invitations, and allows accepting", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -402,6 +402,15 @@ export function FamilyAssistantPage() {
     },
   });
 
+  const threadRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLInputElement>(null);
+  const selectedFamilyId = selectedFamily?.id;
+  const turnCount = selectedFamilyId ? (turnsByFamily[selectedFamilyId]?.length ?? 0) : 0;
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }, [turnCount, pendingQuestion, selectedFamilyId]);
+
   if (familiesQuery.isPending) {
     return (
       <div className="status-banner status-info">
@@ -426,6 +435,7 @@ export function FamilyAssistantPage() {
   }
 
   const turns = turnsByFamily[selectedFamily.id] ?? [];
+
   const otherMembers = (membersQuery.data ?? []).filter((m) => m.user_id !== user?.id);
   const activeProactive =
     proactiveQuery.data?.suggestion &&
@@ -460,13 +470,14 @@ export function FamilyAssistantPage() {
             : "idle";
 
   return (
-    <div className="assistant-page">
+    <div className="assistant-page assistant-studio">
       <header className="catchup-hero companion-hero">
         <div className="companion-hero-grid">
           <div className="companion-orb-column">
             <CompanionOrb
               state={companionState}
               size="lg"
+              label="Ask the companion for a bonding activity"
               onClick={() => {
                 if (!askMutation.isPending) {
                   sendQuestion("Suggest something fun for our group.");
@@ -486,7 +497,7 @@ export function FamilyAssistantPage() {
                 </p>
               </div>
 
-              <div className="form-actions" style={{ alignItems: "flex-end" }}>
+              <div className="form-actions assistant-hero-actions">
                 <label className="catchup-select-wrap">
                   <span>Selected family</span>
                   <select
@@ -565,18 +576,20 @@ export function FamilyAssistantPage() {
               </button>
             </div>
 
-            <div className="suggested-questions" style={{ marginTop: 12, marginBottom: 0 }}>
+            <details className="assistant-suggestions"><summary>More suggested questions</summary>
+            <div className="suggested-questions">
               {SUGGESTED_QUESTIONS.map((q) => (
                 <button
                   key={q}
                   type="button"
                   className="question-chip"
-                  onClick={() => setQuestionInput(q)}
+                  onClick={() => { setQuestionInput(q); composerRef.current?.focus(); }}
                 >
                   {q}
                 </button>
               ))}
             </div>
+            </details>
           </div>
         </div>
       </header>
@@ -625,10 +638,10 @@ export function FamilyAssistantPage() {
         </section>
       )}
 
-      <section className="panel assistant-chat-panel">
-        <div className="assistant-thread">
+      <section className="panel assistant-chat-panel assistant-studio-chat">
+        <div className="assistant-thread" ref={threadRef} role="log" aria-label="Assistant conversation" aria-live="polite">
           {turns.length === 0 && !pendingQuestion ? (
-            <div className="chat-empty-state" style={{ padding: "36px 16px" }}>
+            <div className="assistant-empty">
               <CircleHelp size={28} aria-hidden="true" />
               <strong>Ask anything or start an experience with {selectedFamily.name}</strong>
               <p>
@@ -697,7 +710,7 @@ export function FamilyAssistantPage() {
                       const gp = turn.result.game_proposal;
                       const invited = gameInviteSelections[turn.id] ?? otherMembers.map((m) => m.user_id);
                       return (
-                        <div className="proposal-card">
+                        <div className="proposal-card experience-card experience-card-game">
                           <div className="proposal-card-head">
                             <Gamepad2 size={15} aria-hidden="true" />
                             <strong>Game Proposal: {gp.title}</strong>
@@ -821,7 +834,7 @@ export function FamilyAssistantPage() {
                     {turn.result.story_proposal && !turn.storyDismissed && (() => {
                       const sp = turn.result.story_proposal;
                       return (
-                        <div className="proposal-card">
+                        <div className="proposal-card experience-card experience-card-story">
                           <div className="proposal-card-head">
                             <BookOpen size={15} aria-hidden="true" />
                             <strong>Fictional Collaborative Story: {sp.title}</strong>
@@ -896,7 +909,7 @@ export function FamilyAssistantPage() {
                       };
                       const canConfirm = Boolean(actProp.ready_to_confirm && (actProp.activity_date || actDraft.activity_date));
                       return (
-                        <div className="proposal-card">
+                        <div className="proposal-card experience-card experience-card-activity">
                           <div className="proposal-card-head">
                             <CalendarPlus size={15} aria-hidden="true" />
                             <strong>Proposed Activity: {actDraft.title}</strong>
@@ -1057,7 +1070,7 @@ export function FamilyAssistantPage() {
                           priority: taskProp.priority,
                         };
                         return (
-                          <div key={draftKey} className="proposal-card">
+                          <div key={draftKey} className="proposal-card experience-card experience-card-task">
                             <div className="proposal-card-head">
                               <Sparkles size={15} aria-hidden="true" />
                               <strong>
@@ -1230,17 +1243,19 @@ export function FamilyAssistantPage() {
               <div className="assistant-msg-user">
                 <span>{pendingQuestion}</span>
               </div>
-              <div className="status-banner status-info" role="status" aria-live="polite">
+              <div className="assistant-thinking" role="status" aria-live="polite">
                 <Loader2 size={15} className="spin" aria-hidden="true" /> Searching {selectedFamily.name} conversations...
+                <span className="thinking-dots" aria-hidden="true"><span /><span /><span /></span>
               </div>
             </div>
           )}
         </div>
 
-        <form className="chat-composer" onSubmit={handleSubmit}>
+        <form className="chat-composer assistant-composer" onSubmit={handleSubmit}>
           <input
             type="text"
             className="chat-composer-input"
+            ref={composerRef}
             aria-label="Ask a question about your family"
             placeholder={`Ask ${selectedFamily.name} assistant...`}
             value={questionInput}
@@ -1255,6 +1270,7 @@ export function FamilyAssistantPage() {
           <button
             type="submit"
             className="button button-dark chat-send-btn"
+            aria-label="Ask"
             disabled={askMutation.isPending || !questionInput.trim()}
           >
             {askMutation.isPending ? <Loader2 size={15} className="spin" aria-hidden="true" /> : <Send size={15} aria-hidden="true" />}

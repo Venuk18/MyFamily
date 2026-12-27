@@ -85,6 +85,11 @@ export function CompanionOrb({ state, size = "lg", label, onClick }: CompanionOr
           aria-hidden="true"
         >
           <span className="companion-orb-specular" />
+          <span className="companion-face">
+            <span className="companion-eye companion-eye-l" />
+            <span className="companion-eye companion-eye-r" />
+            <span className="companion-mouth" />
+          </span>
           <span className="companion-orb-icon">
             {state === "listening" ? (
               <Mic size={size === "lg" ? 24 : 18} />

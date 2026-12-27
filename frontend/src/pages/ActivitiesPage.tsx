@@ -403,7 +403,7 @@ export function ActivitiesPage() {
         </div>
       </div>
 
-      <section className="panel activity-discovery-bar" aria-label="Discover activities">
+      <section className="panel activity-discovery-bar games-hero-card" aria-label="Discover activities">
         <div className="discovery-chips" role="tablist" aria-label="Activity categories">
           {DISCOVERY_CATEGORIES.map((cat) => (
             <button
@@ -729,7 +729,7 @@ export function ActivitiesPage() {
 
       {selectedActivity && parsedSelected && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Activity details">
-          <div className="panel modal-card" style={{ width: "min(560px, 100%)", maxHeight: "88vh", overflowY: "auto" }}>
+          <div className="panel modal-card activity-detail-card" style={{ width: "min(560px, 100%)", maxHeight: "88vh", overflowY: "auto" }}>
             <div className="panel-heading">
               <div>
                 <h3>{selectedActivity.title}</h3>
@@ -940,6 +940,14 @@ export function ActivitiesPage() {
                   </button>
                 </form>
               )}
+              {addContributionMutation.isError && (
+                <div className="status-banner status-error" role="alert">
+                  {addContributionMutation.error instanceof Error ? addContributionMutation.error.message : "Could not post your contribution."}
+                </div>
+              )}
+              {addContributionMutation.isSuccess && (
+                <div className="status-banner status-success" role="status">Contribution posted.</div>
+              )}
               {(() => {
                 const votes = (contributionsQuery.data ?? []).filter((c) => c.contribution_type === "vote");
                 if (votes.length === 0) return null;
@@ -976,12 +984,26 @@ export function ActivitiesPage() {
               ) : (
                 <div className="member-cards" style={{ marginTop: 8 }}>
                   {(contributionsQuery.data ?? []).map((c) => (
-                    <div key={c.id} className="member-card-row">
+                    <div key={c.id} className="member-card-row contribution-row">
                       <div className="member-card-copy">
                         <strong>{c.user_name}</strong>
                         <span>{c.content}</span>
                       </div>
                       <span className="role-badge role-member">{c.contribution_type}</span>
+                      {c.contribution_type === "idea" && selectedActivity.status !== "cancelled" && (() => {
+                        const voted = (contributionsQuery.data ?? []).some(
+                          v => v.contribution_type === "vote" && v.user_id === user?.id && v.content.trim() === c.content.trim(),
+                        );
+                        return (
+                          <button type="button" className="button button-outline" aria-pressed={voted}
+                            disabled={voted || addContributionMutation.isPending}
+                            onClick={() => addContributionMutation.mutate({
+                              activityId: selectedActivity.id, type: "vote", content: c.content.trim(),
+                            })}>
+                            {voted ? "Voted" : "Vote"}
+                          </button>
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>
@@ -1168,7 +1190,7 @@ function ActivityCard({
   const parsed = parseActivityDescription(activity.description);
 
   return (
-    <div className="activity-card-btn" style={{ cursor: "default" }}>
+    <div className="activity-card-btn surface-3d" style={{ cursor: "default" }}>
       <button type="button" className="activity-card-hit" onClick={onOpen}>
         <div className="activity-card-top">
           <span className={`role-badge role-${activity.status === "confirmed" ? "admin" : "owner"}`}>

@@ -1,8 +1,15 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   ArrowLeft,
+  BookOpen,
+  Brain,
+  Compass,
+  Lightbulb,
+  MessagesSquare,
+  Timer,
+  Users,
   Check,
   Clock,
   Crown,
@@ -19,8 +26,6 @@ import {
   X,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { RockPaperScissors3DRoom } from "../components/games/RockPaperScissors3DRoom";
-import { SpinWheel3DRoom } from "../components/games/SpinWheel3DRoom";
 import { useAuth } from "../context/AuthContext";
 import {
   advanceGameRound,
@@ -43,6 +48,9 @@ import type { GameDifficulty, GeneratedGamePreview, HostPersonality } from "../l
 import { supabase } from "../lib/supabase";
 import { useUiStore } from "../uiStore";
 
+const RockPaperScissors3DRoom = lazy(() => import("../components/games/RockPaperScissors3DRoom").then(m => ({ default: m.RockPaperScissors3DRoom })));
+const SpinWheel3DRoom = lazy(() => import("../components/games/SpinWheel3DRoom").then(m => ({ default: m.SpinWheel3DRoom })));
+
 const GAME_CATEGORIES = [
   { value: "bonding_game", label: "Bonding Game", tagline: "Personal & warm group trivia" },
   { value: "quick_game", label: "Quick Game", tagline: "Fast 10-min lightning rounds" },
@@ -53,14 +61,26 @@ const GAME_CATEGORIES = [
   { value: "team_game", label: "Team Challenge", tagline: "Collaborative group rounds" },
 ];
 
-const HOST_PERSONALITIES: { value: HostPersonality; label: string }[] = [
-  { value: "energetic", label: "Energetic Host" },
-  { value: "funny", label: "Funny & Playful" },
-  { value: "calm", label: "Calm & Family-Friendly" },
-  { value: "competitive", label: "Competitive Quizmaster" },
-  { value: "mystery", label: "Mystery Host" },
-  { value: "storytelling", label: "Storyteller Host" },
+const CATEGORY_ICONS = [Users, Timer, MessagesSquare, Lightbulb, Brain, Compass, UsersRound];
+
+const HOST_PERSONALITIES: { value: HostPersonality; label: string; tagline: string }[] = [
+  { value: "energetic", label: "Energetic Host", tagline: "High-energy cheers" },
+  { value: "funny", label: "Funny & Playful", tagline: "Light jokes & warmth" },
+  { value: "calm", label: "Calm & Family-Friendly", tagline: "Gentle pacing" },
+  { value: "competitive", label: "Competitive Quizmaster", tagline: "Scoreboard drama" },
+  { value: "mystery", label: "Mystery Host", tagline: "Twists & reveals" },
+  { value: "storytelling", label: "Storyteller Host", tagline: "Narrative rounds" },
 ];
+
+function playerInitials(name: string): string {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
 
 export function GamesPage() {
   const { user } = useAuth();
@@ -430,7 +450,7 @@ export function GamesPage() {
     const canStart = isHost && game.status === "lobby" && joinedPlayers.length >= game.min_players;
 
     return (
-      <div className="activities-page">
+      <div className="games-page">
         <div className="welcome-row">
           <div>
             <button
@@ -471,7 +491,7 @@ export function GamesPage() {
         )}
 
         {game.status === "lobby" && (
-          <div className="activities-sections">
+          <div className="games-sections game-lobby">
             <section className="panel form-panel">
               <div className="panel-heading">
                 <div><h3>Game Lobby</h3></div>
@@ -559,9 +579,13 @@ export function GamesPage() {
               <div className="panel-heading">
                 <div><h3>Players ({joinedPlayers.length} joined)</h3></div>
               </div>
-              <div className="member-cards" style={{ marginTop: 10 }}>
+              <div className="player-grid">
                 {game.players.map((p) => (
-                  <div key={p.user_id} className="member-card-row">
+                  <div
+                    key={p.user_id}
+                    className={`player-tile ${p.is_ready ? "player-tile-ready" : ""}`}
+                  >
+                    <span className="player-avatar" aria-hidden="true">{playerInitials(p.full_name)}</span>
                     <div className="member-card-copy">
                       <strong>{p.full_name}</strong>
                       <span>{p.status === "joined" ? (p.is_ready ? "Ready to play" : "Joined") : p.status}</span>
@@ -598,12 +622,12 @@ export function GamesPage() {
           return (
           <motion.div
             key={`${q.id}-${game.round_phase}`}
-            className="activities-sections"
+            className="games-sections"
             initial={prefersReduced ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22 }}
           >
-            <section className="panel form-panel">
+            <section className="panel form-panel game-round-card">
               <div className="panel-heading">
                 <div>
                   <h3>Round {q.round_number} of {game.total_rounds}</h3>
@@ -613,7 +637,10 @@ export function GamesPage() {
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   {localTimer !== null && game.round_phase === "question" && (
-                    <span className="role-badge role-member" aria-label="Round timer">
+                    <span
+                      className={`game-timer ${localTimer <= 8 ? "game-timer-urgent" : ""}`}
+                      aria-label="Round timer"
+                    >
                       <Clock size={12} aria-hidden="true" /> {localTimer}s
                     </span>
                   )}
@@ -626,15 +653,16 @@ export function GamesPage() {
                   style={{ width: `${Math.min(100, Math.round((q.round_number / Math.max(1, game.total_rounds)) * 100))}%` }}
                 />
               </div>
-              <p style={{ fontSize: 16, fontWeight: 600, marginTop: 10 }}>{q.prompt}</p>
+              <p className="game-prompt">{q.prompt}</p>
 
               {game.game_type === "spin_wheel_challenge" && (
                 <div style={{ marginTop: 12 }}>
-                  <SpinWheel3DRoom mode="multiplayer" promptOverride={q.prompt} />
+                  <Suspense fallback={<div role="status" className="status-banner status-info">Loading wheel...</div>}><SpinWheel3DRoom mode="multiplayer" promptOverride={q.prompt} /></Suspense>
                 </div>
               )}
 
               {game.game_type === "rock_paper_scissors" ? (
+                <Suspense fallback={<div role="status">Loading arena...</div>}>
                 <RockPaperScissors3DRoom
                   mode="multiplayer"
                   selectedIndex={game.my_answer_option_index}
@@ -649,15 +677,16 @@ export function GamesPage() {
                     })
                   }
                 />
+                </Suspense>
               ) : isTextMechanic ? (
                 <div style={{ marginTop: 12 }}>
                   <textarea
                     rows={3}
+                    className="game-response-input"
                     placeholder="Write your creative response..."
                     value={alreadyAnswered ? (game.my_response_text ?? "") : textAnswer}
                     disabled={answerDisabled}
                     onChange={(e) => setTextAnswer(e.target.value)}
-                    style={{ width: "100%", padding: 10, borderRadius: 10 }}
                   />
                   {!alreadyAnswered && (
                     <div className="form-actions" style={{ marginTop: 10 }}>
@@ -825,7 +854,7 @@ export function GamesPage() {
 
         {game.status === "completed" && (
           <motion.div
-            className="activities-sections"
+            className="games-sections"
             initial={prefersReduced ? false : { opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.3 }}
@@ -880,7 +909,7 @@ export function GamesPage() {
   const sessions = sessionsQuery.data ?? [];
 
   return (
-    <div className="activities-page">
+    <div className="games-page">
       <div className="welcome-row">
         <div>
           <div className="eyebrow"><span className="eyebrow-line" /> MULTIPLAYER EXPERIENCE STUDIO</div>
@@ -979,10 +1008,10 @@ export function GamesPage() {
       </section>
 
       {activeSoloRoom === "rps" && (
-        <RockPaperScissors3DRoom mode="solo" onClose={() => setActiveSoloRoom(null)} />
+        <Suspense fallback={<div role="status" className="status-banner status-info">Loading arena...</div>}><RockPaperScissors3DRoom mode="solo" onClose={() => setActiveSoloRoom(null)} /></Suspense>
       )}
       {activeSoloRoom === "spin" && (
-        <SpinWheel3DRoom mode="solo" onClose={() => setActiveSoloRoom(null)} />
+        <Suspense fallback={<div role="status" className="status-banner status-info">Loading wheel...</div>}><SpinWheel3DRoom mode="solo" onClose={() => setActiveSoloRoom(null)} /></Suspense>
       )}
 
       <section className="panel form-panel">
@@ -990,15 +1019,18 @@ export function GamesPage() {
           <div><h3>Create a New Game</h3></div>
         </div>
         <div className="game-category-grid" role="group" aria-label="Explore game categories">
-          {GAME_CATEGORIES.map((c) => {
+          {GAME_CATEGORIES.map((c, index) => {
+            const Icon = CATEGORY_ICONS[index] ?? BookOpen;
             const active = category === c.value;
             return (
               <button
                 key={c.value}
                 type="button"
+                aria-pressed={active}
                 className={`game-category-card surface-3d ${active ? "game-category-active" : ""}`}
                 onClick={() => setCategory(c.value)}
               >
+                <Icon className="category-icon" size={20} aria-hidden="true" />
                 <strong>{c.label}</strong>
                 <span>{c.tagline}</span>
               </button>
@@ -1032,14 +1064,24 @@ export function GamesPage() {
               <option value={7}>7 Rounds</option>
             </select>
           </label>
-          <label className="field">
+          <div className="field">
             <span>AI Host Personality</span>
-            <select value={hostPersonality} onChange={(e) => setHostPersonality(e.target.value as HostPersonality)}>
-              {HOST_PERSONALITIES.map((hp) => (
-                <option key={hp.value} value={hp.value}>{hp.label}</option>
-              ))}
-            </select>
-          </label>
+            <span className="muted-copy">{HOST_PERSONALITIES.find((hp) => hp.value === hostPersonality)?.label}</span>
+          </div>
+        </div>
+        <div className="host-personality-grid" role="group" aria-label="AI Host Personality">
+          {HOST_PERSONALITIES.map((hp) => (
+            <button
+              key={hp.value}
+              type="button"
+              aria-pressed={hostPersonality === hp.value}
+              className={`host-personality-card ${hostPersonality === hp.value ? "host-personality-active" : ""}`}
+              onClick={() => setHostPersonality(hp.value)}
+            >
+              <strong>{hp.label}</strong>
+              <span>{hp.tagline}</span>
+            </button>
+          ))}
         </div>
         <div className="form-row-2" style={{ marginTop: 10 }}>
           <label className="field" style={{ gridColumn: "1 / -1" }}>
@@ -1066,7 +1108,7 @@ export function GamesPage() {
       </section>
 
       {preview && (
-        <section className="panel form-panel proposal-card">
+        <section className="panel form-panel proposal-card experience-card experience-card-game">
           <div className="proposal-card-head">
             <Gamepad2 size={16} aria-hidden="true" />
             <strong>Preview: {preview.title} ({preview.total_rounds} rounds · {preview.difficulty})</strong>
@@ -1148,7 +1190,7 @@ export function GamesPage() {
         ) : (
           <div className="activities-grid" style={{ marginTop: 12 }}>
             {sessions.map((s) => (
-              <div key={s.id} className="activity-card-btn" style={{ cursor: "default" }}>
+              <div key={s.id} className="activity-card-btn game-session-card" style={{ cursor: "default" }}>
                 <div className="activity-card-top">
                   <span className={`role-badge role-${s.status === "active" ? "admin" : "owner"}`}>{s.status}</span>
                   <small>{s.difficulty} · {s.total_rounds} rounds</small>
@@ -1186,12 +1228,16 @@ function LeaderboardSection({ scores }: { scores: { user_id: string; full_name: 
       ) : (
         <div className="member-cards" style={{ marginTop: 10 }}>
           {scores.map((s) => (
-            <div key={s.user_id} className="member-card-row">
-              <div className="member-card-copy">
+            <div key={s.user_id} className="member-card-row leaderboard-row">
+              <span className="player-avatar" aria-hidden="true">{playerInitials(s.full_name)}</span>
+              <div className="member-card-copy" style={{ flex: 1 }}>
                 <strong>
                   #{s.rank} {s.full_name} {s.rank === 1 && s.score > 0 ? <Crown size={13} aria-hidden="true" /> : null}
                 </strong>
                 <span>{s.correct_count} correct</span>
+                <div className="leaderboard-bar" aria-hidden="true">
+                  <span style={{ width: `${Math.max(0, (s.score / Math.max(1, ...scores.map(entry => entry.score))) * 100)}%` }} />
+                </div>
               </div>
               <span className="role-badge role-admin">{s.score} pts</span>
             </div>

@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { DevAccountSwitcher } from "./components/DevAccountSwitcher";
 import { CompanionOrb } from "./components/CompanionOrb";
@@ -40,13 +40,10 @@ import { CatchUpPage } from "./features/catchup/CatchUpPage";
 import { ChatPage } from "./features/chat/ChatPage";
 import { getMyProfile, listFamilies, listFamilyMembers, listMyConversations } from "./lib/api";
 import type { Family, Profile } from "./lib/api";
-import { ActivitiesPage } from "./pages/ActivitiesPage";
 import { CreateFamilyPage } from "./pages/CreateFamilyPage";
 import { DashboardPage } from "./pages/DashboardPage";
-import { FamilyAssistantPage } from "./pages/FamilyAssistantPage";
 import { FamilyMembersPage } from "./pages/FamilyMembersPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
-import { GamesPage } from "./pages/GamesPage";
 import { HomePage } from "./pages/HomePage";
 import { JoinFamilyPage } from "./pages/JoinFamilyPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -58,6 +55,14 @@ import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { TasksPage } from "./pages/TasksPage";
 import { useChatStore } from "./store/chatStore";
 import { useUiStore } from "./uiStore";
+
+const ActivitiesPage = lazy(() => import("./pages/ActivitiesPage").then(m => ({ default: m.ActivitiesPage })));
+const FamilyAssistantPage = lazy(() => import("./pages/FamilyAssistantPage").then(m => ({ default: m.FamilyAssistantPage })));
+const GamesPage = lazy(() => import("./pages/GamesPage").then(m => ({ default: m.GamesPage })));
+
+function ExperiencePage({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<div className="status-banner status-info" role="status"><Loader2 size={16} className="spin" /> Loading experience...</div>}>{children}</Suspense>;
+}
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
@@ -149,10 +154,10 @@ function App() {
                 <Route path="/" element={<RealDashboard />} />
                 <Route path="/chat" element={<RealChatPage />} />
                 <Route path="/catch-up" element={<RealCatchUpPage />} />
-                <Route path="/assistant" element={<FamilyAssistantPage />} />
-                <Route path="/activities" element={<ActivitiesPage />} />
-                <Route path="/games" element={<GamesPage />} />
-                <Route path="/games/:sessionId" element={<GamesPage />} />
+                <Route path="/assistant" element={<ExperiencePage><FamilyAssistantPage /></ExperiencePage>} />
+                <Route path="/activities" element={<ExperiencePage><ActivitiesPage /></ExperiencePage>} />
+                <Route path="/games" element={<ExperiencePage><GamesPage /></ExperiencePage>} />
+                <Route path="/games/:sessionId" element={<ExperiencePage><GamesPage /></ExperiencePage>} />
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/members" element={<FamilyMembersPage />} />
                 <Route path="/families/new" element={<CreateFamilyPage />} />
