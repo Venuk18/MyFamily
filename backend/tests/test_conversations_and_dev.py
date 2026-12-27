@@ -142,3 +142,54 @@ def test_dev_accounts_endpoint_disabled_in_production(monkeypatch: MonkeyPatch) 
         assert res.status_code == 404
     finally:
         get_settings.cache_clear()
+
+
+def test_user_id_lookup_and_direct_chat_reuse_and_self_guard() -> None:
+    fake = MessagingFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        # Lookup by exact User ID (does not expose email)
+        l1 = client.get("/api/profiles/lookup?user_id=user-2", headers=_auth("token-owner"))
+        assert l1.status_code == 200
+        body = l1.json()
+        assert body["id"] == "user-2"
+        assert body["is_self"] is False
+        assert "email" not in body
+
+        # Lookup self
+        l_self = client.get("/api/profiles/lookup?user_id=user-1", headers=_auth("token-owner"))
+        assert l_self.status_code == 200
+        assert l_self.json()["is_self"] is True
+
+        # Nonexistent user -> 404
+        l_missing = client.get("/api/profiles/lookup?user_id=user-999", headers=_auth("token-owner"))
+        assert l_missing.status_code == 404
+
+        # Invalid format -> 422
+        l_bad = client.get("/api/profiles/lookup?user_id=bad!id", headers=_auth("token-owner"))
+        assert l_bad.status_code == 422
+
+        # Self-DM rejected
+        dm_self = client.post(
+            "/api/v1/conversations",
+            json={"kind": "direct", "participant_ids": ["user-1"]},
+            headers=_auth("token-owner"),
+        )
+        assert dm_self.status_code == 422
+
+        # Create DM and reuse existing DM
+        dm1 = client.post(
+            "/api/v1/conversations",
+            json={"kind": "direct", "participant_ids": ["user-2"]},
+            headers=_auth("token-owner"),
+        )
+        assert dm1.status_code == 201
+        dm2 = client.post(
+            "/api/v1/conversations",
+            json={"kind": "direct", "participant_ids": ["user-2"]},
+            headers=_auth("token-owner"),
+        )
+        assert dm2.status_code == 201
+        assert dm1.json()["id"] == dm2.json()["id"]
+    finally:
+        app.dependency_overrides.clear()

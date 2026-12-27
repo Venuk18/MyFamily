@@ -228,3 +228,66 @@ def test_proactive_scheduler_distributed_lock_and_secret(monkeypatch) -> None:
         assert len(h.json()["recent_runs"]) == 1
     finally:
         app.dependency_overrides.clear()
+
+
+def test_assistant_chat_history_persists_across_sessions_and_isolates_users() -> None:
+    reset_assistant_rate_limit()
+    reset_proposal_store()
+    fake = ActivitiesFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        ans_json = json.dumps(
+            {
+                "found_in_family_data": True,
+                "reply": "Everyone discussed Sunday lunch.",
+                "source_message_ids": [],
+                "findings": [],
+            }
+        )
+        with patch(
+            "app.services.catchup.call_sarvam_chat",
+            new=AsyncMock(return_value=(ans_json, "sarvam-105b-conversations")),
+        ):
+            r = client.post(
+                "/api/v1/assistant/chat",
+                headers=_auth("token-owner"),
+                json={"family_id": "fam-1", "question": "What did we discuss for Sunday?"},
+            )
+        assert r.status_code == 200
+
+        # Simulate page reload / route return: fetch persisted history from backend
+        hist = client.get(
+            "/api/v1/assistant/proactive/conversations/fam-1/messages",
+            headers=_auth("token-owner"),
+        )
+        assert hist.status_code == 200
+        msgs = hist.json()
+        assert len(msgs) == 2
+        assert msgs[0]["sender_type"] == "user"
+        assert msgs[0]["content"] == "What did we discuss for Sunday?"
+        assert msgs[1]["sender_type"] == "assistant"
+        assert msgs[1]["content"] == "Everyone discussed Sunday lunch."
+        assert msgs[1]["metadata_json"] is not None
+
+        # Another member in same family cannot read user-1's private assistant history
+        other_hist = client.get(
+            "/api/v1/assistant/proactive/conversations/fam-1/messages",
+            headers=_auth("token-member"),
+        )
+        assert other_hist.status_code == 200
+        assert len(other_hist.json()) == 0
+
+        # Start new session preserves previous messages
+        ns = client.post(
+            "/api/v1/assistant/proactive/conversations/fam-1/new-session",
+            headers=_auth("token-owner"),
+        )
+        assert ns.status_code == 200
+        assert len(
+            client.get(
+                "/api/v1/assistant/proactive/conversations/fam-1/messages",
+                headers=_auth("token-owner"),
+            ).json()
+        ) == 2
+    finally:
+        app.dependency_overrides.clear()

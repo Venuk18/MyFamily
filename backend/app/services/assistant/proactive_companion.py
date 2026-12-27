@@ -10,6 +10,7 @@ from app.auth import AuthenticatedUser
 from app.routes.activities import _require_family_member
 from app.schemas_catchup import (
     AssistantChatRequest,
+    AssistantChatResponse,
     AssistantConversationSummary,
     AssistantDirectMessageResponse,
     AssistantDirectReplyResponse,
@@ -361,12 +362,122 @@ def get_assistant_messages(
             experience_type=r.get("experience_type"),
             proposal_id=r.get("proposal_id"),
             action_target=r.get("action_target"),
+            metadata_json=r.get("metadata_json") if isinstance(r.get("metadata_json"), dict) else None,
             delivery_status=r.get("delivery_status") or "delivered",
             read_at=r.get("read_at"),
             created_at=str(r.get("created_at") or ""),
         )
         for r in rows
     ]
+
+
+def persist_assistant_chat_turn(
+    supabase: Client,
+    *,
+    user_id: str,
+    family_id: str,
+    question: str,
+    response: AssistantChatResponse,
+) -> None:
+    """
+    Persist a Family Assistant Q&A/orchestration turn into assistant_conversations
+    and assistant_messages so history survives navigation, refresh, and re-login.
+    Gracefully skips if migration 013 has not been applied yet.
+    """
+    try:
+        conv = get_or_create_assistant_conversation(supabase, user_id=user_id, family_id=family_id)
+        conv_id = conv["id"]
+        user_ts = datetime.now(timezone.utc).isoformat()
+        ai_ts = (datetime.now(timezone.utc) + timedelta(milliseconds=1)).isoformat()
+
+        supabase.table("assistant_messages").insert(
+            {
+                "id": str(uuid.uuid4()),
+                "conversation_id": conv_id,
+                "user_id": user_id,
+                "family_id": family_id,
+                "sender_type": "user",
+                "content": question.strip(),
+                "delivery_status": "read",
+                "read_at": user_ts,
+                "created_at": user_ts,
+            }
+        ).execute()
+
+        meta = {
+            "family_id": response.family_id,
+            "family_name": response.family_name,
+            "found_in_family_data": response.found_in_family_data,
+            "source_message_ids": response.source_message_ids,
+            "sources": [s.model_dump() for s in response.sources],
+            "findings": [f.model_dump() for f in response.findings],
+            "game_proposal": response.game_proposal.model_dump() if response.game_proposal else None,
+            "activity_proposal": response.activity_proposal.model_dump() if response.activity_proposal else None,
+            "story_proposal": response.story_proposal.model_dump() if response.story_proposal else None,
+            "task_proposal": response.task_proposal.model_dump() if response.task_proposal else None,
+            "recommended_tasks": [t.model_dump() for t in response.recommended_tasks],
+            "suggested_followups": response.suggested_followups,
+            "intent": response.intent,
+            "execution_status": response.execution_status,
+            "model_used": response.model_used,
+        }
+        supabase.table("assistant_messages").insert(
+            {
+                "id": str(uuid.uuid4()),
+                "conversation_id": conv_id,
+                "user_id": user_id,
+                "family_id": family_id,
+                "sender_type": "assistant",
+                "content": response.reply,
+                "experience_type": response.experience_type,
+                "proposal_id": response.proposal_id,
+                "action_target": response.navigation_target,
+                "metadata_json": meta,
+                "delivery_status": "read",
+                "read_at": ai_ts,
+                "created_at": ai_ts,
+            }
+        ).execute()
+
+        next_prop = None if response.execution_status == "executed" else response.proposal_id
+        (
+            supabase.table("assistant_conversations")
+            .update(
+                {
+                    "unread_count": 0,
+                    "active_proposal_id": next_prop,
+                    "last_message_at": ai_ts,
+                    "last_read_at": ai_ts,
+                }
+            )
+            .eq("id", conv_id)
+            .execute()
+        )
+    except HTTPException:
+        pass
+    except APIError as exc:
+        logger.debug("Skipping assistant_messages persistence: %s", getattr(exc, "message", exc))
+
+
+def start_new_assistant_session(
+    supabase: Client,
+    *,
+    user_id: str,
+    family_id: str,
+) -> dict[str, str]:
+    """Reset active proposal context for a fresh conversation thread without deleting history."""
+    _require_family_member(supabase, family_id, user_id)
+    conv = get_or_create_assistant_conversation(supabase, user_id=user_id, family_id=family_id)
+    try:
+        (
+            supabase.table("assistant_conversations")
+            .update({"active_proposal_id": None, "active_trigger_type": None})
+            .eq("id", conv["id"])
+            .execute()
+        )
+    except APIError as exc:
+        _handle_companion_db_error(exc)
+    return {"status": "new_session_ready", "conversation_id": conv["id"]}
 
 
 async def reply_to_assistant_conversation(

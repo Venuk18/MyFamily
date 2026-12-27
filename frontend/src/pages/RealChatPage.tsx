@@ -30,11 +30,12 @@ import {
   listFamilyMembers,
   listMyConversations,
   listProactiveConversations,
+  lookupUserById,
   markConversationRead,
   replyToProactiveConversation,
   sendConversationMessage,
 } from "../lib/api";
-import type { AssistantConversationSummary, ConversationRecord, MessageRecord } from "../lib/api";
+import type { AssistantConversationSummary, ConversationRecord, MessageRecord, UserLookupResult } from "../lib/api";
 import { supabase } from "../lib/supabase";
 
 export function RealChatPage() {
@@ -64,6 +65,11 @@ export function RealChatPage() {
   const [newConvKind, setNewConvKind] = useState<"direct" | "group">("direct");
   const [newGroupTitle, setNewGroupTitle] = useState("");
   const [selectedPeerId, setSelectedPeerId] = useState("");
+  const [chatFilter, setChatFilter] = useState<"all" | "unread" | "group" | "direct">("all");
+  const [lookupInput, setLookupInput] = useState("");
+  const [lookupResult, setLookupResult] = useState<UserLookupResult | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupLoading, setLookupLoading] = useState(false);
   const [selectedFamilyForGroup, setSelectedFamilyForGroup] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -323,8 +329,36 @@ export function RealChatPage() {
       )
     : messages;
 
-  const groupConversations = conversations.filter((c) => c.kind === "group");
-  const directConversations = conversations.filter((c) => c.kind === "direct");
+  const filteredConversations = conversations.filter((c) => {
+    if (chatFilter === "unread") return c.unread_count > 0;
+    if (chatFilter === "group") return c.kind === "group";
+    if (chatFilter === "direct") return c.kind === "direct";
+    return true;
+  });
+  const groupConversations = filteredConversations.filter((c) => c.kind === "group");
+  const directConversations = filteredConversations.filter((c) => c.kind === "direct");
+
+  async function handleLookupUser() {
+    const trimmed = lookupInput.trim();
+    if (!trimmed) {
+      setLookupError("Please enter a MyFamily User ID or username.");
+      return;
+    }
+    setLookupLoading(true);
+    setLookupError(null);
+    setLookupResult(null);
+    try {
+      const res = await lookupUserById(trimmed);
+      setLookupResult(res);
+      if (!res.is_self) {
+        setSelectedPeerId(res.id);
+      }
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : "Could not find user.");
+    } finally {
+      setLookupLoading(false);
+    }
+  }
 
   // Compute real read receipts for the latest message sent by current user
   const myLastMsg = [...messages].reverse().find((m) => m.sender_id === user?.id);
@@ -341,17 +375,37 @@ export function RealChatPage() {
         <div className="chat-sidebar-head">
           <div>
             <h2>Messages</h2>
-            <small>Real-time encrypted spaces</small>
+            <small>Simple, private family &amp; direct chats</small>
           </div>
           <button
             type="button"
-            className="icon-button"
-            title="New conversation"
-            aria-label="New conversation"
-            onClick={() => setShowNewModal(true)}
+            className="button button-dark"
+            style={{ minHeight: 34, padding: "0 12px", fontSize: 11.5 }}
+            aria-label="New chat"
+            onClick={() => {
+              setLookupInput("");
+              setLookupResult(null);
+              setLookupError(null);
+              setShowNewModal(true);
+            }}
           >
-            <Plus size={18} />
+            <Plus size={15} /> New Chat
           </button>
+        </div>
+
+        <div className="chat-filter-pills" role="tablist" aria-label="Filter conversations">
+          {(["all", "unread", "group", "direct"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={chatFilter === tab}
+              className={`question-chip ${chatFilter === tab ? "discovery-chip-active" : ""}`}
+              onClick={() => setChatFilter(tab)}
+            >
+              {tab === "all" ? "All" : tab === "unread" ? "Unread" : tab === "group" ? "Groups" : "Direct"}
+            </button>
+          ))}
         </div>
 
         <div className="chat-search-box">
@@ -580,7 +634,7 @@ export function RealChatPage() {
                   <p>No messages yet. Say hello!</p>
                 </div>
               ) : (
-                visibleMessages.map((msg: MessageRecord) => {
+                visibleMessages.map((msg: MessageRecord, idx: number) => {
                   const isMine = msg.sender_id === user?.id;
                   const senderName = msg.sender?.full_name || "Member";
                   const initials = senderName
@@ -590,12 +644,31 @@ export function RealChatPage() {
                     .slice(0, 2)
                     .toUpperCase();
 
+                  const msgDate = new Date(msg.created_at);
+                  const prevDate = idx > 0 ? new Date(visibleMessages[idx - 1].created_at) : null;
+                  const showDateSep =
+                    !prevDate || msgDate.toDateString() !== prevDate.toDateString();
+                  const todayStr = new Date().toDateString();
+                  const yest = new Date();
+                  yest.setDate(yest.getDate() - 1);
+                  const dateLabel =
+                    msgDate.toDateString() === todayStr
+                      ? "Today"
+                      : msgDate.toDateString() === yest.toDateString()
+                        ? "Yesterday"
+                        : msgDate.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+
                   return (
                     <div
                       key={msg.id}
                       id={`real-msg-${msg.id}`}
                       className={highlightMsgParam === msg.id ? "chat-msg-highlighted" : undefined}
                     >
+                      {showDateSep && (
+                        <div className="chat-date-separator" aria-label={dateLabel}>
+                          <span>{dateLabel}</span>
+                        </div>
+                      )}
                       <div className={`chat-bubble-row ${isMine ? "chat-bubble-mine" : ""}`}>
                         {!isMine && (
                           <span className="avatar avatar-green" title={senderName}>
@@ -775,22 +848,73 @@ export function RealChatPage() {
               </label>
 
               {newConvKind === "direct" ? (
-                <label className="field">
-                  <span>Select member</span>
-                  <select
-                    value={selectedPeerId}
-                    onChange={(e) => setSelectedPeerId(e.target.value)}
-                  >
-                    <option value="">Choose a person...</option>
-                    {(membersForNewQuery.data ?? [])
-                      .filter((m) => m.user_id !== user?.id)
-                      .map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {m.full_name} ({m.email})
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                <>
+                  <div className="field">
+                    <span>Find person by MyFamily User ID or username</span>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        type="text"
+                        aria-label="Search by User ID"
+                        placeholder="Paste User ID or @username..."
+                        value={lookupInput}
+                        onChange={(e) => setLookupInput(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="button button-outline"
+                        disabled={lookupLoading}
+                        onClick={handleLookupUser}
+                      >
+                        {lookupLoading ? <Loader2 size={14} className="spin" /> : "Find"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {lookupError && (
+                    <div className="status-banner status-error" role="alert">
+                      {lookupError}
+                    </div>
+                  )}
+
+                  {lookupResult && (
+                    <div className="member-card-row" style={{ marginTop: 4 }}>
+                      <div className="member-card-copy">
+                        <strong>{lookupResult.full_name}</strong>
+                        <span>
+                          {lookupResult.username ? `@${lookupResult.username}` : lookupResult.id}
+                          {lookupResult.is_self ? " (This is your account)" : ""}
+                        </span>
+                      </div>
+                      {!lookupResult.is_self && (
+                        <button
+                          type="button"
+                          className="button button-dark"
+                          disabled={createConvMutation.isPending}
+                          onClick={() => createConvMutation.mutate()}
+                        >
+                          Open Chat
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="field">
+                    <span>Or pick a group member</span>
+                    <select
+                      value={selectedPeerId}
+                      onChange={(e) => setSelectedPeerId(e.target.value)}
+                    >
+                      <option value="">Choose a person...</option>
+                      {(membersForNewQuery.data ?? [])
+                        .filter((m) => m.user_id !== user?.id)
+                        .map((m) => (
+                          <option key={m.user_id} value={m.user_id}>
+                            {m.full_name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                </>
               ) : (
                 <label className="field">
                   <span>Group chat name</span>

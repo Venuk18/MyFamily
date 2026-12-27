@@ -198,9 +198,21 @@ async def create_conversation(
         if len(unique_participants) != 2:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Direct conversations require exactly one other participant.",
+                detail="You cannot start a direct chat with yourself. Select another MyFamily user.",
             )
         other_id = [uid for uid in unique_participants if uid != current_user.id][0]
+        peer_check = (
+            supabase.table("profiles")
+            .select("id")
+            .eq("id", other_id)
+            .limit(1)
+            .execute()
+        )
+        if not peer_check.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Target user does not exist.",
+            )
         # Reuse existing direct conversation if one already exists between these two users
         my_convs = (
             supabase.table("conversation_participants")

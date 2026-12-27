@@ -29,6 +29,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { DevAccountSwitcher } from "./components/DevAccountSwitcher";
 import { CircleArtwork } from "./components/CircleArtwork";
+import { FloatingCompanion } from "./components/FloatingCompanion";
 import { useAuth } from "./context/AuthContext";
 import {
   CURRENT_DEMO_USER_ID,
@@ -466,6 +467,7 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
           </NavLink>
         </nav>
       </main>
+      <FloatingCompanion />
       <DevAccountSwitcher />
     </div>
   );

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, LogOut, Save } from "lucide-react";
+import { Check, Copy, Loader2, LogOut, Save } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { getMyProfile, SUPPORTED_LANGUAGES, updateMyProfile } from "../lib/api";
@@ -20,6 +20,7 @@ export function ProfilePage() {
   const [fullName, setFullName] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [preferredLanguage, setPreferredLanguage] = useState("en-IN");
+  const [copiedId, setCopiedId] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -91,6 +92,31 @@ export function ProfilePage() {
 
         {profileQuery.data && (
           <form className="auth-form" onSubmit={handleSubmit}>
+            <div className="field">
+              <span>Your MyFamily User ID (share to start a direct chat)</span>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  type="text"
+                  readOnly
+                  aria-label="MyFamily User ID"
+                  value={profileQuery.data.id}
+                  style={{ flex: 1, fontFamily: "monospace", fontSize: 12 }}
+                />
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(profileQuery.data!.id).catch(() => {});
+                    setCopiedId(true);
+                    window.setTimeout(() => setCopiedId(false), 2000);
+                  }}
+                >
+                  {copiedId ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                  {copiedId ? "Copied" : "Copy ID"}
+                </button>
+              </div>
+            </div>
+
             <label className="field">
               <span>Email address</span>
               <input type="email" value={profileQuery.data.email} disabled />

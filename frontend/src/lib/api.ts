@@ -1234,6 +1234,7 @@ export type AssistantDirectMessage = {
   experience_type?: string | null;
   proposal_id?: string | null;
   action_target?: string | null;
+  metadata_json?: Record<string, unknown> | null;
   delivery_status: "scheduled" | "delivered" | "read" | "dismissed" | "replied";
   read_at?: string | null;
   created_at: string;
@@ -1365,6 +1366,27 @@ export function pauseProactiveCompanion(
       method: "POST",
       body: JSON.stringify({ family_id: familyId, paused, pause_hours: pauseHours }),
     },
+  );
+}
+
+export function startNewAssistantSession(familyId: string): Promise<{ status: string; conversation_id: string }> {
+  return apiFetch<{ status: string; conversation_id: string }>(
+    `/api/v1/assistant/proactive/conversations/${encodeURIComponent(familyId)}/new-session`,
+    { method: "POST" },
+  );
+}
+
+export type UserLookupResult = {
+  id: string;
+  username?: string | null;
+  full_name: string;
+  avatar_url?: string | null;
+  is_self: boolean;
+};
+
+export function lookupUserById(userId: string): Promise<UserLookupResult> {
+  return apiFetch<UserLookupResult>(
+    `/api/profiles/lookup?user_id=${encodeURIComponent(userId.trim())}`,
   );
 }
 

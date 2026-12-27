@@ -37,7 +37,9 @@ from app.services.assistant.proactive_companion import (
     list_assistant_conversations,
     mark_assistant_conversation_read,
     pause_proactive_companion,
+    persist_assistant_chat_turn,
     reply_to_assistant_conversation,
+    start_new_assistant_session,
 )
 from app.services.assistant.proactive_scheduler import (
     get_scheduler_health,
@@ -84,11 +86,19 @@ async def assistant_chat(
 ) -> AssistantChatResponse:
     """Answer natural-language questions and orchestrate experiences scoped strictly to an authorized family."""
     _enforce_assistant_rate_limit(current_user.id)
-    return await orchestrate_assistant_turn(
+    result = await orchestrate_assistant_turn(
         supabase,
         payload=payload,
         current_user=current_user,
     )
+    persist_assistant_chat_turn(
+        supabase,
+        user_id=current_user.id,
+        family_id=payload.family_id,
+        question=payload.question,
+        response=result,
+    )
+    return result
 
 
 @router.post("/execute", response_model=AssistantExecuteResponse)
@@ -240,6 +250,20 @@ async def post_proactive_conversation_read(
 ) -> AssistantConversationSummary:
     """Mark unread assistant messages in a family conversation as read."""
     return mark_assistant_conversation_read(
+        supabase,
+        user_id=current_user.id,
+        family_id=family_id,
+    )
+
+
+@router.post("/proactive/conversations/{family_id}/new-session")
+async def post_new_assistant_session(
+    family_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> dict[str, str]:
+    """Start a fresh assistant topic/session while preserving saved message history."""
+    return start_new_assistant_session(
         supabase,
         user_id=current_user.id,
         family_id=family_id,

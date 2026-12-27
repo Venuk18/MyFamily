@@ -35,17 +35,20 @@ import {
   createFamilyActivity,
   createFamilyTask,
   executeAssistantProposal,
+  getProactiveConversationMessages,
   getProactiveSuggestion,
   listFamilies,
   listFamilyMembers,
   listProactiveConversations,
   pauseProactiveCompanion,
   sendProactiveFeedback,
+  startNewAssistantSession,
 } from "../lib/api";
 import type {
   ActivityProposal,
   ActivityRecord,
   AssistantChatResult,
+  AssistantDirectMessage,
   AssistantExecuteResult,
   AssistantFinding,
   AssistantHistoryTurn,
@@ -123,6 +126,51 @@ type AssistantTurn = {
   storyDismissed?: boolean;
 };
 
+function hydrateTurnsFromMessages(
+  messages: AssistantDirectMessage[],
+  familyId: string,
+  familyName: string,
+): AssistantTurn[] {
+  const hydrated: AssistantTurn[] = [];
+  let pendingUser: AssistantDirectMessage | null = null;
+  for (const m of messages) {
+    if (m.sender_type === "user") {
+      pendingUser = m;
+    } else {
+      const meta = (m.metadata_json ?? {}) as Record<string, unknown>;
+      const result: AssistantChatResult = {
+        family_id: (meta.family_id as string) || familyId,
+        family_name: (meta.family_name as string) || familyName,
+        question: pendingUser?.content ?? "Proactive companion check-in",
+        reply: m.content,
+        found_in_family_data: meta.found_in_family_data !== false,
+        source_message_ids: (meta.source_message_ids as string[]) ?? [],
+        sources: (meta.sources as AssistantChatResult["sources"]) ?? [],
+        findings: (meta.findings as AssistantChatResult["findings"]) ?? [],
+        proposal_id: m.proposal_id ?? null,
+        game_proposal: (meta.game_proposal as AssistantChatResult["game_proposal"]) ?? null,
+        activity_proposal: (meta.activity_proposal as AssistantChatResult["activity_proposal"]) ?? null,
+        story_proposal: (meta.story_proposal as AssistantChatResult["story_proposal"]) ?? null,
+        task_proposal: (meta.task_proposal as AssistantChatResult["task_proposal"]) ?? null,
+        recommended_tasks: (meta.recommended_tasks as AssistantChatResult["recommended_tasks"]) ?? [],
+        suggested_followups: (meta.suggested_followups as string[]) ?? [],
+        intent: (meta.intent as string) ?? undefined,
+        experience_type: m.experience_type ?? undefined,
+        execution_status: (meta.execution_status as string) ?? undefined,
+        navigation_target: m.action_target ?? null,
+        model_used: (meta.model_used as string) ?? undefined,
+      };
+      hydrated.push({
+        id: m.id,
+        question: pendingUser?.content ?? (m.trigger_type ? "Companion Check-In" : "Assistant"),
+        result,
+      });
+      pendingUser = null;
+    }
+  }
+  return hydrated;
+}
+
 export function FamilyAssistantPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -151,8 +199,30 @@ export function FamilyAssistantPage() {
     retry: false,
   });
 
+  const assistantHistoryQuery = useQuery({
+    queryKey: ["assistant-persisted-history", selectedFamily?.id],
+    queryFn: () => getProactiveConversationMessages(selectedFamily!.id, true),
+    enabled: Boolean(selectedFamily?.id),
+    retry: false,
+  });
+
   const [questionInput, setQuestionInput] = useState("");
   const [turnsByFamily, setTurnsByFamily] = useState<Record<string, AssistantTurn[]>>({});
+
+  useEffect(() => {
+    if (!selectedFamily || !assistantHistoryQuery.data) return;
+    const hydrated = hydrateTurnsFromMessages(
+      assistantHistoryQuery.data,
+      selectedFamily.id,
+      selectedFamily.name,
+    );
+    if (hydrated.length === 0) return;
+    setTurnsByFamily((prev) => {
+      const existing = prev[selectedFamily.id] ?? [];
+      if (existing.length > hydrated.length) return prev;
+      return { ...prev, [selectedFamily.id]: hydrated };
+    });
+  }, [selectedFamily?.id, selectedFamily?.name, assistantHistoryQuery.data]);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [editingTaskKey, setEditingTaskKey] = useState<string | null>(null);
   const [taskDrafts, setTaskDrafts] = useState<Record<string, { title: string; priority: TaskPriority }>>({});
@@ -203,6 +273,7 @@ export function FamilyAssistantPage() {
       }));
       setQuestionInput("");
       setRecentReplyPulse(true);
+      queryClient.invalidateQueries({ queryKey: ["assistant-persisted-history", variables.familyId] });
       if (result.execution_status === "executed" && result.navigation_target?.startsWith("/games/")) {
         navigate(result.navigation_target);
       }
@@ -538,6 +609,21 @@ export function FamilyAssistantPage() {
                     ))}
                   </select>
                 </label>
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={async () => {
+                    try {
+                      await startNewAssistantSession(selectedFamily.id);
+                    } catch {
+                      // ignore if migration 013 not yet applied
+                    }
+                    setPendingQuestion(null);
+                    composerRef.current?.focus();
+                  }}
+                >
+                  <RefreshCw size={14} aria-hidden="true" /> New Chat
+                </button>
                 <button type="button" className="button button-outline" onClick={() => setShowStories(true)}>
                   <BookOpen size={14} aria-hidden="true" /> Stories
                 </button>

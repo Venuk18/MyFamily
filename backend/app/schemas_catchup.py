@@ -320,6 +320,7 @@ class AssistantDirectMessageResponse(BaseModel):
     experience_type: str | None = None
     proposal_id: str | None = None
     action_target: str | None = None
+    metadata_json: dict | None = None
     delivery_status: Literal["scheduled", "delivered", "read", "dismissed", "replied"] = "delivered"
     read_at: str | None = None
     created_at: str

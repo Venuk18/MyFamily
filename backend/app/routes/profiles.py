@@ -98,6 +98,73 @@ async def get_my_profile(
     return ProfileResponse(**row)
 
 
+_UUID_PATTERN = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
+
+@router.get("/lookup")
+async def lookup_user_for_chat(
+    user_id: str = Query(min_length=1, max_length=120),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> dict[str, str | bool | None]:
+    """
+    Look up a user by exact MyFamily User ID (or exact username) for starting a direct chat.
+    Returns only non-sensitive public profile fields (never email).
+    """
+    cleaned = user_id.strip()
+    if not cleaned:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Please enter a User ID.",
+        )
+
+    is_uuid = bool(_UUID_PATTERN.match(cleaned))
+    is_username = bool(USERNAME_PATTERN.match(cleaned.lower()))
+    if not is_uuid and not is_username and not cleaned.startswith("user-"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid User ID format. Paste the user's exact MyFamily ID or username.",
+        )
+
+    try:
+        if is_uuid or cleaned.startswith("user-"):
+            res = (
+                supabase.table("profiles")
+                .select("id, username, full_name, avatar_url")
+                .eq("id", cleaned)
+                .limit(1)
+                .execute()
+            )
+        else:
+            res = (
+                supabase.table("profiles")
+                .select("id, username, full_name, avatar_url")
+                .eq("username", cleaned.lower())
+                .limit(1)
+                .execute()
+            )
+    except APIError as exc:
+        _raise_for_postgrest_error(exc)
+
+    if not res.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No MyFamily user found with that User ID.",
+        )
+
+    prof = res.data[0]
+    return {
+        "id": prof["id"],
+        "username": prof.get("username"),
+        "full_name": prof.get("full_name") or "MyFamily Member",
+        "avatar_url": prof.get("avatar_url"),
+        "is_self": prof["id"] == current_user.id,
+    }
+
+
 @router.patch("/me", response_model=ProfileResponse)
 async def update_my_profile(
     payload: ProfileUpdateRequest,
