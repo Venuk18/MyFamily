@@ -38,6 +38,8 @@ import {
   getProactiveSuggestion,
   listFamilies,
   listFamilyMembers,
+  listProactiveConversations,
+  pauseProactiveCompanion,
   sendProactiveFeedback,
 } from "../lib/api";
 import type {
@@ -297,21 +299,40 @@ export function FamilyAssistantPage() {
     },
   });
 
+  const proactiveConvsQuery = useQuery({
+    queryKey: ["proactive-conversations"],
+    queryFn: listProactiveConversations,
+  });
+
+  const pauseProactiveMutation = useMutation({
+    mutationFn: ({ familyId, paused }: { familyId: string; paused: boolean }) =>
+      pauseProactiveCompanion(familyId, paused, paused ? 168 : undefined),
+    onSuccess: async (_, vars) => {
+      setDismissedProactiveKey("paused");
+      await queryClient.invalidateQueries({ queryKey: ["proactive-suggestion", vars.familyId] });
+      await queryClient.invalidateQueries({ queryKey: ["assistant-preferences", vars.familyId] });
+    },
+  });
+
   const proactiveFeedbackMutation = useMutation({
     mutationFn: ({
       item,
       action,
+      rating,
     }: {
       item: ProactiveSuggestionItem;
       action: "accepted" | "dismissed" | "snoozed";
+      rating?: "useful" | "not_useful";
     }) =>
       sendProactiveFeedback({
         family_id: selectedFamily!.id,
         suggestion_key: item.suggestion_key,
         experience_type: item.experience_type,
+        trigger_type: item.trigger_type,
         title: item.title,
         rationale: item.rationale,
         action,
+        feedback_rating: rating,
       }),
     onSuccess: (_, vars) => {
       setDismissedProactiveKey(vars.item.suggestion_key);
@@ -595,6 +616,28 @@ export function FamilyAssistantPage() {
         </div>
       </header>
 
+      {(() => {
+        const activeConvSummary = (proactiveConvsQuery.data ?? []).find(
+          (c) => c.family_id === selectedFamily.id && c.unread_count > 0,
+        );
+        if (!activeConvSummary) return null;
+        return (
+          <section className="panel proactive-banner" aria-label="Unread companion message">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className="unread-pill">{activeConvSummary.unread_count}</span>
+                <span style={{ fontSize: 13 }}>
+                  <strong>MyFamily Assistant</strong> sent you a direct message: {activeConvSummary.last_message_preview}
+                </span>
+              </div>
+              <Link to={`/chat?assistant=${encodeURIComponent(selectedFamily.id)}`} className="button button-dark">
+                Reply in Messages →
+              </Link>
+            </div>
+          </section>
+        );
+      })()}
+
       {activeProactive && (
         <section className="panel proactive-banner" aria-label="Proactive suggestion">
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
@@ -614,7 +657,7 @@ export function FamilyAssistantPage() {
                 type="button"
                 className="button button-dark"
                 disabled={proactiveFeedbackMutation.isPending}
-                onClick={() => proactiveFeedbackMutation.mutate({ item: activeProactive, action: "accepted" })}
+                onClick={() => proactiveFeedbackMutation.mutate({ item: activeProactive, action: "accepted", rating: "useful" })}
               >
                 Try it
               </button>
@@ -630,9 +673,17 @@ export function FamilyAssistantPage() {
                 type="button"
                 className="button button-outline"
                 disabled={proactiveFeedbackMutation.isPending}
-                onClick={() => proactiveFeedbackMutation.mutate({ item: activeProactive, action: "dismissed" })}
+                onClick={() => proactiveFeedbackMutation.mutate({ item: activeProactive, action: "dismissed", rating: "not_useful" })}
               >
                 <X size={13} aria-hidden="true" /> Dismiss
+              </button>
+              <button
+                type="button"
+                className="button button-outline"
+                disabled={pauseProactiveMutation.isPending}
+                onClick={() => pauseProactiveMutation.mutate({ familyId: selectedFamily.id, paused: true })}
+              >
+                Pause 7d
               </button>
             </div>
           </div>

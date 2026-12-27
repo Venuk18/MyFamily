@@ -33,6 +33,9 @@ class MessagingFakeSupabase(FakeSupabase):
         self.db["proactive_suggestion_events"] = []
         self.db["assistant_proposals"] = []
         self.db["activity_contributions"] = []
+        self.db["assistant_conversations"] = []
+        self.db["assistant_messages"] = []
+        self.db["proactive_scheduler_runs"] = []
         self.db["profiles"] = [
             {"id": "user-1", "email": "owner@example.com", "username": "rajesh", "full_name": "Rajesh Sharma"},
             {"id": "user-2", "email": "member@example.com", "username": "arjun", "full_name": "Arjun Sharma"},

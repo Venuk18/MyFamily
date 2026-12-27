@@ -70,6 +70,10 @@ def _row_to_response(
         quiet_hours_end=row.get("quiet_hours_end"),
         notification_opt_in=bool(row.get("notification_opt_in", True)),
         cooldown_hours=int(row.get("cooldown_hours") or 24),
+        timezone=row.get("timezone") or "UTC",
+        proactive_paused_until=row.get("proactive_paused_until"),
+        max_daily_proactive=int(row.get("max_daily_proactive") or 1),
+        max_weekly_proactive=int(row.get("max_weekly_proactive") or 4),
     )
 
 
@@ -155,6 +159,14 @@ def upsert_member_preferences(
         "quiet_hours_end": q_end,
         "notification_opt_in": payload.notification_opt_in if payload.notification_opt_in is not None else current.notification_opt_in,
         "cooldown_hours": payload.cooldown_hours or current.cooldown_hours,
+        "timezone": (payload.timezone.strip()[:80] if payload.timezone else current.timezone),
+        "proactive_paused_until": (
+            payload.proactive_paused_until
+            if payload.proactive_paused_until is not None
+            else current.proactive_paused_until
+        ),
+        "max_daily_proactive": payload.max_daily_proactive or current.max_daily_proactive,
+        "max_weekly_proactive": payload.max_weekly_proactive or current.max_weekly_proactive,
     }
 
     try:
@@ -180,6 +192,21 @@ def upsert_member_preferences(
         return _row_to_response(user_id, payload.family_id, saved, preferred_lang)
     except APIError as exc:
         msg = str(exc)
+        if "PGRST204" in msg or "42703" in msg:
+            for col in ("timezone", "proactive_paused_until", "max_daily_proactive", "max_weekly_proactive"):
+                record.pop(col, None)
+            if existing.data:
+                res = (
+                    supabase.table("member_experience_preferences")
+                    .update(record)
+                    .eq("user_id", user_id)
+                    .eq("family_id", payload.family_id)
+                    .execute()
+                )
+            else:
+                res = supabase.table("member_experience_preferences").insert(record).execute()
+            saved = res.data[0] if res.data else record
+            return _row_to_response(user_id, payload.family_id, saved, preferred_lang)
         if "member_experience_preferences" in msg or "PGRST205" in msg or "42P01" in msg:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -236,6 +236,10 @@ class ExperiencePreferencesResponse(BaseModel):
     quiet_hours_end: str | None = None
     notification_opt_in: bool = True
     cooldown_hours: int = 24
+    timezone: str = "UTC"
+    proactive_paused_until: str | None = None
+    max_daily_proactive: int = 1
+    max_weekly_proactive: int = 4
 
 
 class ExperiencePreferencesUpdateRequest(BaseModel):
@@ -255,10 +259,16 @@ class ExperiencePreferencesUpdateRequest(BaseModel):
     quiet_hours_end: str | None = Field(default=None, max_length=5)
     notification_opt_in: bool | None = None
     cooldown_hours: int | None = Field(default=None, ge=1, le=168)
+    timezone: str | None = Field(default=None, max_length=80)
+    proactive_paused_until: str | None = Field(default=None, max_length=80)
+    max_daily_proactive: int | None = Field(default=None, ge=1, le=10)
+    max_weekly_proactive: int | None = Field(default=None, ge=1, le=30)
 
 
 class ProactiveSuggestionItem(BaseModel):
     suggestion_key: str
+    trigger_type: str = "general"
+    priority: int = 50
     experience_type: Literal["activity", "game", "story", "catchup"]
     title: str
     message: str
@@ -277,10 +287,77 @@ class ProactiveFeedbackRequest(BaseModel):
     family_id: str = Field(min_length=1, max_length=120)
     suggestion_key: str = Field(min_length=1, max_length=160)
     experience_type: Literal["activity", "game", "story", "catchup"]
+    trigger_type: str | None = Field(default=None, max_length=60)
     title: str = Field(min_length=1, max_length=160)
     rationale: str = Field(default="", max_length=400)
     action: Literal["accepted", "dismissed", "snoozed"]
     snooze_hours: int = Field(default=24, ge=1, le=168)
+    feedback_rating: Literal["useful", "not_useful"] | None = None
+
+
+class AssistantConversationSummary(BaseModel):
+    id: str
+    family_id: str
+    family_name: str
+    status: Literal["active", "paused", "archived"] = "active"
+    unread_count: int = 0
+    active_proposal_id: str | None = None
+    active_trigger_type: str | None = None
+    last_message_preview: str | None = None
+    last_message_at: str | None = None
+    last_read_at: str | None = None
+
+
+class AssistantDirectMessageResponse(BaseModel):
+    id: str
+    conversation_id: str
+    family_id: str
+    sender_type: Literal["assistant", "user"]
+    sender_name: str
+    content: str
+    trigger_type: str | None = None
+    suggestion_key: str | None = None
+    experience_type: str | None = None
+    proposal_id: str | None = None
+    action_target: str | None = None
+    delivery_status: Literal["scheduled", "delivered", "read", "dismissed", "replied"] = "delivered"
+    read_at: str | None = None
+    created_at: str
+
+
+class AssistantDirectReplyRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=1000)
+    timezone: str | None = Field(default=None, max_length=80)
+
+
+class AssistantDirectReplyResponse(BaseModel):
+    conversation: AssistantConversationSummary
+    user_message: AssistantDirectMessageResponse
+    assistant_message: AssistantDirectMessageResponse
+    proposal_id: str | None = None
+    navigation_target: str | None = None
+    execution_status: str | None = None
+
+
+class ProactivePauseRequest(BaseModel):
+    family_id: str = Field(min_length=1, max_length=120)
+    paused: bool = True
+    pause_hours: int | None = Field(default=None, ge=1, le=720)
+
+
+class ProactiveSchedulerRunResponse(BaseModel):
+    job_key: str
+    worker_id: str
+    status: Literal["completed", "skipped_duplicate", "failed"]
+    evaluated_count: int = 0
+    delivered_count: int = 0
+    skipped_count: int = 0
+    error_message: str | None = None
+
+
+class ProactiveSchedulerHealthResponse(BaseModel):
+    enabled: bool
+    recent_runs: list[dict] = Field(default_factory=list)
 
 
 class AssistantChatResponse(BaseModel):

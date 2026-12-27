@@ -39,6 +39,9 @@ export function AssistantPreferencesDrawer({
   const [quietStart, setQuietStart] = useState("");
   const [quietEnd, setQuietEnd] = useState("");
   const [cooldownHours, setCooldownHours] = useState(24);
+  const [maxDaily, setMaxDaily] = useState(1);
+  const [maxWeekly, setMaxWeekly] = useState(4);
+  const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -55,6 +58,9 @@ export function AssistantPreferencesDrawer({
     setQuietStart(p.quiet_hours_start ?? "");
     setQuietEnd(p.quiet_hours_end ?? "");
     setCooldownHours(p.cooldown_hours ?? 24);
+    setMaxDaily(p.max_daily_proactive ?? 1);
+    setMaxWeekly(p.max_weekly_proactive ?? 4);
+    if (p.timezone) setTimezone(p.timezone);
   }, [prefsQuery.data]);
 
   const saveMutation = useMutation({
@@ -72,6 +78,9 @@ export function AssistantPreferencesDrawer({
         quiet_hours_start: quietStart.trim() || null,
         quiet_hours_end: quietEnd.trim() || null,
         cooldown_hours: cooldownHours,
+        max_daily_proactive: maxDaily,
+        max_weekly_proactive: maxWeekly,
+        timezone: timezone.trim() || "UTC",
       }),
     onSuccess: async (updated) => {
       queryClient.setQueryData(["assistant-preferences", familyId], updated);
@@ -229,16 +238,49 @@ export function AssistantPreferencesDrawer({
               </label>
             </div>
 
-            <label className="field">
-              <span>Cooldown between suggestions (hours)</span>
-              <input
-                type="number"
-                min={1}
-                max={168}
-                value={cooldownHours}
-                onChange={(e) => setCooldownHours(Math.max(1, Math.min(168, Number(e.target.value) || 24)))}
-              />
-            </label>
+            <div className="form-row-2">
+              <label className="field">
+                <span>Cooldown (hours)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={168}
+                  value={cooldownHours}
+                  onChange={(e) => setCooldownHours(Math.max(1, Math.min(168, Number(e.target.value) || 24)))}
+                />
+              </label>
+              <label className="field">
+                <span>Timezone</span>
+                <input
+                  type="text"
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="form-row-2">
+              <label className="field">
+                <span>Max daily messages</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={maxDaily}
+                  onChange={(e) => setMaxDaily(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                />
+              </label>
+              <label className="field">
+                <span>Max weekly messages</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={maxWeekly}
+                  onChange={(e) => setMaxWeekly(Math.max(1, Math.min(30, Number(e.target.value) || 4)))}
+                />
+              </label>
+            </div>
 
             <button type="submit" className="button button-dark" disabled={saveMutation.isPending}>
               {saveMutation.isPending ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}

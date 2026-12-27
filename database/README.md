@@ -31,3 +31,6 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
 12. `migrations/012_interactive_experiences_v2.sql` — adds persistent
     `assistant_proposals`, multi-mechanic `game_sessions`/`game_questions`/`game_answers`
     extensions, and `activity_contributions` with RLS and Realtime.
+13. `migrations/013_proactive_companion_messaging.sql` — adds `assistant_conversations`,
+    `assistant_messages`, `proactive_scheduler_runs`, and extends preferences/events
+    for autonomous direct messaging, delivery/read tracking, and distributed locking.

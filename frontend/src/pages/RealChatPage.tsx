@@ -24,14 +24,17 @@ import { useAuth } from "../context/AuthContext";
 import {
   createConversation,
   getMyProfile,
+  getProactiveConversationMessages,
   listConversationMessages,
   listFamilies,
   listFamilyMembers,
   listMyConversations,
+  listProactiveConversations,
   markConversationRead,
+  replyToProactiveConversation,
   sendConversationMessage,
 } from "../lib/api";
-import type { ConversationRecord, MessageRecord } from "../lib/api";
+import type { AssistantConversationSummary, ConversationRecord, MessageRecord } from "../lib/api";
 import { supabase } from "../lib/supabase";
 
 export function RealChatPage() {
@@ -39,9 +42,12 @@ export function RealChatPage() {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const initialConvParam = searchParams.get("conv");
+  const initialAssistantParam = searchParams.get("assistant");
   const highlightMsgParam = searchParams.get("msg");
 
   const [selectedConvId, setSelectedConvId] = useState<string | null>(initialConvParam);
+  const [selectedAssistantFamilyId, setSelectedAssistantFamilyId] = useState<string | null>(initialAssistantParam);
+  const [assistantReplyDraft, setAssistantReplyDraft] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [pendingAttachment, setPendingAttachment] = useState<{
@@ -53,7 +59,7 @@ export function RealChatPage() {
     language?: string | null;
     previousDraft: string;
   } | null>(null);
-  const [mobileShowThread, setMobileShowThread] = useState(Boolean(initialConvParam));
+  const [mobileShowThread, setMobileShowThread] = useState(Boolean(initialConvParam || initialAssistantParam));
   const [showNewModal, setShowNewModal] = useState(false);
   const [newConvKind, setNewConvKind] = useState<"direct" | "group">("direct");
   const [newGroupTitle, setNewGroupTitle] = useState("");
@@ -67,6 +73,66 @@ export function RealChatPage() {
     queryKey: ["real-conversations"],
     queryFn: listMyConversations,
   });
+
+  const proactiveConvsQuery = useQuery({
+    queryKey: ["proactive-conversations"],
+    queryFn: listProactiveConversations,
+  });
+  const proactiveConversations: AssistantConversationSummary[] = proactiveConvsQuery.data ?? [];
+  const activeAssistantConv = selectedAssistantFamilyId
+    ? proactiveConversations.find((c) => c.family_id === selectedAssistantFamilyId) ?? {
+        id: `assistant-${selectedAssistantFamilyId}`,
+        family_id: selectedAssistantFamilyId,
+        family_name: "MyFamily Assistant",
+        status: "active" as const,
+        unread_count: 0,
+      }
+    : null;
+
+  const assistantMsgsQuery = useQuery({
+    queryKey: ["proactive-messages", selectedAssistantFamilyId],
+    queryFn: async () => {
+      const msgs = await getProactiveConversationMessages(selectedAssistantFamilyId!, true);
+      queryClient.invalidateQueries({ queryKey: ["proactive-conversations"] });
+      return msgs;
+    },
+    enabled: Boolean(selectedAssistantFamilyId),
+  });
+
+  const replyAssistantMutation = useMutation({
+    mutationFn: ({ familyId, content }: { familyId: string; content: string }) =>
+      replyToProactiveConversation(familyId, content),
+    onSuccess: async () => {
+      setAssistantReplyDraft("");
+      await queryClient.invalidateQueries({ queryKey: ["proactive-messages", selectedAssistantFamilyId] });
+      await queryClient.invalidateQueries({ queryKey: ["proactive-conversations"] });
+    },
+  });
+
+  useEffect(() => {
+    if (!supabase || !user?.id) return;
+    const ch = supabase
+      .channel(`assistant-dm-${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "assistant_conversations", filter: `user_id=eq.${user.id}` },
+        () => queryClient.invalidateQueries({ queryKey: ["proactive-conversations"] }),
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "assistant_messages", filter: `user_id=eq.${user.id}` },
+        () => {
+          queryClient.invalidateQueries({ queryKey: ["proactive-conversations"] });
+          if (selectedAssistantFamilyId) {
+            queryClient.invalidateQueries({ queryKey: ["proactive-messages", selectedAssistantFamilyId] });
+          }
+        },
+      )
+      .subscribe();
+    return () => {
+      supabase?.removeChannel(ch);
+    };
+  }, [user?.id, selectedAssistantFamilyId, queryClient]);
 
   const familiesQuery = useQuery({
     queryKey: ["families"],
@@ -315,20 +381,49 @@ export function RealChatPage() {
                 ? conversationsQuery.error.message
                 : "Could not load conversations."}
             </div>
-          ) : conversations.length === 0 ? (
+          ) : conversations.length === 0 && proactiveConversations.length === 0 ? (
             <div className="chat-empty-state" style={{ padding: 24 }}>
               <MessageCircle size={22} />
               <p>No conversations yet. Start a group or direct message.</p>
             </div>
           ) : (
             <>
+              {proactiveConversations.length > 0 && (
+                <>
+                  <div className="chat-section-label">MYFAMILY COMPANION</div>
+                  {proactiveConversations.map((ac) => (
+                    <button
+                      key={ac.id}
+                      type="button"
+                      className={`conversation-item ${selectedAssistantFamilyId === ac.family_id ? "conversation-active" : ""}`}
+                      onClick={() => {
+                        setSelectedAssistantFamilyId(ac.family_id);
+                        setMobileShowThread(true);
+                      }}
+                    >
+                      <div className="conversation-icon conversation-family">
+                        <Sparkles size={16} />
+                      </div>
+                      <div className="conversation-copy">
+                        <div className="conversation-top">
+                          <strong>MyFamily Assistant · {ac.family_name}</strong>
+                          {ac.unread_count > 0 && <span className="unread-pill">{ac.unread_count}</span>}
+                        </div>
+                        <span>{ac.last_message_preview || "Proactive companion check-ins"}</span>
+                      </div>
+                    </button>
+                  ))}
+                </>
+              )}
+
               <div className="chat-section-label">GROUP CHATS</div>
               {groupConversations.map((conv) => (
                 <RealConvItem
                   key={conv.id}
                   conv={conv}
-                  active={conv.id === activeConv?.id}
+                  active={!selectedAssistantFamilyId && conv.id === activeConv?.id}
                   onClick={() => {
+                    setSelectedAssistantFamilyId(null);
                     setSelectedConvId(conv.id);
                     setMobileShowThread(true);
                   }}
@@ -340,8 +435,9 @@ export function RealChatPage() {
                 <RealConvItem
                   key={conv.id}
                   conv={conv}
-                  active={conv.id === activeConv?.id}
+                  active={!selectedAssistantFamilyId && conv.id === activeConv?.id}
                   onClick={() => {
+                    setSelectedAssistantFamilyId(null);
                     setSelectedConvId(conv.id);
                     setMobileShowThread(true);
                   }}
@@ -353,7 +449,94 @@ export function RealChatPage() {
       </aside>
 
       <section className={`chat-thread-pane ${!mobileShowThread ? "chat-pane-hidden-mobile" : ""}`}>
-        {!activeConv ? (
+        {selectedAssistantFamilyId && activeAssistantConv ? (
+          <>
+            <header className="chat-thread-header">
+              <button
+                type="button"
+                className="icon-button chat-back-mobile"
+                aria-label="Back to conversations"
+                onClick={() => setMobileShowThread(false)}
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <div className="conversation-icon conversation-family">
+                <Sparkles size={18} />
+              </div>
+              <div className="chat-thread-title">
+                <strong>MyFamily Assistant · {activeAssistantConv.family_name}</strong>
+                <span>Proactive AI Companion · Direct conversation</span>
+              </div>
+              <Link to="/assistant" className="button button-outline chat-catchup-btn">
+                Open Studio
+              </Link>
+            </header>
+
+            <div className="chat-messages-scroll">
+              {assistantMsgsQuery.isPending ? (
+                <div className="status-banner status-info">
+                  <Loader2 size={14} className="spin" /> Loading assistant messages...
+                </div>
+              ) : (assistantMsgsQuery.data ?? []).length === 0 ? (
+                <div className="chat-empty-state">
+                  <Sparkles size={24} />
+                  <p>No proactive messages yet. Say hello or enable proactive check-ins in Assistant Preferences!</p>
+                </div>
+              ) : (
+                (assistantMsgsQuery.data ?? []).map((m) => (
+                  <div
+                    key={m.id}
+                    className={`message-bubble-row ${m.sender_type === "user" ? "message-mine" : "message-theirs"}`}
+                  >
+                    <div className="message-bubble">
+                      <div className="message-meta">
+                        <strong>{m.sender_name}</strong>
+                        <small>{m.delivery_status}</small>
+                      </div>
+                      <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{m.content}</p>
+                      {m.action_target && (
+                        <div style={{ marginTop: 8 }}>
+                          <Link to={m.action_target} className="button button-dark" style={{ minHeight: 30, fontSize: 11.5 }}>
+                            Open Experience →
+                          </Link>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              className="chat-composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!assistantReplyDraft.trim() || replyAssistantMutation.isPending) return;
+                replyAssistantMutation.mutate({
+                  familyId: selectedAssistantFamilyId,
+                  content: assistantReplyDraft.trim(),
+                });
+              }}
+            >
+              <input
+                type="text"
+                className="chat-composer-input"
+                placeholder="Reply to MyFamily Assistant (e.g. Yes, Another one, Not today)..."
+                value={assistantReplyDraft}
+                onChange={(e) => setAssistantReplyDraft(e.target.value)}
+                disabled={replyAssistantMutation.isPending}
+              />
+              <button
+                type="submit"
+                className="button button-dark chat-send-btn"
+                disabled={replyAssistantMutation.isPending || !assistantReplyDraft.trim()}
+              >
+                {replyAssistantMutation.isPending ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+                <span>Reply</span>
+              </button>
+            </form>
+          </>
+        ) : !activeConv ? (
           <div className="chat-empty-state">
             <MessageCircle size={28} />
             <p>Select a conversation or start a new chat.</p>

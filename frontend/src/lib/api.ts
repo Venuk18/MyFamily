@@ -1191,16 +1191,61 @@ export type ExperiencePreferences = {
   quiet_hours_end?: string | null;
   notification_opt_in: boolean;
   cooldown_hours: number;
+  timezone?: string;
+  proactive_paused_until?: string | null;
+  max_daily_proactive?: number;
+  max_weekly_proactive?: number;
 };
 
 export type ProactiveSuggestionItem = {
   suggestion_key: string;
+  trigger_type?: string;
+  priority?: number;
   experience_type: "activity" | "game" | "story" | "catchup";
   title: string;
   message: string;
   rationale: string;
   suggested_prompt: string;
   is_fictional: boolean;
+};
+
+export type AssistantConversationSummary = {
+  id: string;
+  family_id: string;
+  family_name: string;
+  status: "active" | "paused" | "archived";
+  unread_count: number;
+  active_proposal_id?: string | null;
+  active_trigger_type?: string | null;
+  last_message_preview?: string | null;
+  last_message_at?: string | null;
+  last_read_at?: string | null;
+};
+
+export type AssistantDirectMessage = {
+  id: string;
+  conversation_id: string;
+  family_id: string;
+  sender_type: "assistant" | "user";
+  sender_name: string;
+  content: string;
+  trigger_type?: string | null;
+  suggestion_key?: string | null;
+  experience_type?: string | null;
+  proposal_id?: string | null;
+  action_target?: string | null;
+  delivery_status: "scheduled" | "delivered" | "read" | "dismissed" | "replied";
+  read_at?: string | null;
+  created_at: string;
+};
+
+export type AssistantDirectReplyResult = {
+  conversation: AssistantConversationSummary;
+  user_message: AssistantDirectMessage;
+  assistant_message: AssistantDirectMessage;
+  proposal_id?: string | null;
+  navigation_target?: string | null;
+  execution_status?: string | null;
 };
 
 export type ProactiveSuggestionResponse = {
@@ -1250,15 +1295,77 @@ export function sendProactiveFeedback(payload: {
   family_id: string;
   suggestion_key: string;
   experience_type: "activity" | "game" | "story" | "catchup";
+  trigger_type?: string;
   title: string;
   rationale?: string;
   action: "accepted" | "dismissed" | "snoozed";
   snooze_hours?: number;
+  feedback_rating?: "useful" | "not_useful";
 }): Promise<{ status: string; suggestion_key: string }> {
   return apiFetch<{ status: string; suggestion_key: string }>("/api/v1/assistant/proactive/feedback", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function listProactiveConversations(): Promise<AssistantConversationSummary[]> {
+  return apiFetch<AssistantConversationSummary[]>("/api/v1/assistant/proactive/conversations");
+}
+
+export function getProactiveConversationMessages(
+  familyId: string,
+  markRead = false,
+): Promise<AssistantDirectMessage[]> {
+  return apiFetch<AssistantDirectMessage[]>(
+    `/api/v1/assistant/proactive/conversations/${encodeURIComponent(familyId)}/messages?mark_read=${markRead ? "true" : "false"}`,
+  );
+}
+
+export function replyToProactiveConversation(
+  familyId: string,
+  content: string,
+  timezone?: string,
+): Promise<AssistantDirectReplyResult> {
+  const tz = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return apiFetch<AssistantDirectReplyResult>(
+    `/api/v1/assistant/proactive/conversations/${encodeURIComponent(familyId)}/reply`,
+    {
+      method: "POST",
+      body: JSON.stringify({ content, timezone: tz }),
+    },
+  );
+}
+
+export function markProactiveConversationRead(familyId: string): Promise<AssistantConversationSummary> {
+  return apiFetch<AssistantConversationSummary>(
+    `/api/v1/assistant/proactive/conversations/${encodeURIComponent(familyId)}/read`,
+    { method: "POST" },
+  );
+}
+
+export function deliverProactiveCheckin(
+  familyId: string,
+  timezone?: string,
+): Promise<{ delivered: boolean; message?: AssistantDirectMessage | null; suppressed_reason?: string | null }> {
+  const tz = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return apiFetch<{ delivered: boolean; message?: AssistantDirectMessage | null; suppressed_reason?: string | null }>(
+    `/api/v1/assistant/proactive/deliver?family_id=${encodeURIComponent(familyId)}&timezone=${encodeURIComponent(tz)}`,
+    { method: "POST" },
+  );
+}
+
+export function pauseProactiveCompanion(
+  familyId: string,
+  paused: boolean,
+  pauseHours?: number,
+): Promise<{ paused: boolean; proactive_paused_until?: string | null }> {
+  return apiFetch<{ paused: boolean; proactive_paused_until?: string | null }>(
+    "/api/v1/assistant/proactive/pause",
+    {
+      method: "POST",
+      body: JSON.stringify({ family_id: familyId, paused, pause_hours: pauseHours }),
+    },
+  );
 }
 
 export type StoryChapter = {
