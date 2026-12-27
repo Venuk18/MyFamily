@@ -446,7 +446,10 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
             <span>Home</span>
           </NavLink>
           <NavLink to="/chat" className={({ isActive }) => `mobile-bottom-link ${isActive ? "mobile-bottom-active" : ""}`}>
-            <MessageCircle size={18} />
+            <span className="mobile-bottom-icon-wrap">
+              <MessageCircle size={18} />
+              {totalUnread > 0 && <span className="mobile-bottom-badge" aria-label={`${totalUnread} unread`}>{totalUnread > 99 ? "99+" : totalUnread}</span>}
+            </span>
             <span>Chat</span>
           </NavLink>
           <NavLink to="/assistant" className={({ isActive }) => `mobile-bottom-link mobile-bottom-ai ${isActive ? "mobile-bottom-active" : ""}`}>
