@@ -155,7 +155,7 @@ export function FloatingCompanion() {
     <>
       <motion.button
         type="button"
-        className="floating-companion-btn"
+        className="floating-companion-btn eclipse-floating-btn"
         aria-label={open ? "Minimize MyFamily AI Companion" : "Open MyFamily AI Companion"}
         aria-expanded={open}
         style={
@@ -169,7 +169,8 @@ export function FloatingCompanion() {
         animate={prefersReduced ? undefined : { y: [0, -3, 0] }}
         transition={prefersReduced ? undefined : { duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
       >
-        <Sparkles size={20} aria-hidden="true" />
+        <span className="eclipse-mini-rim" aria-hidden="true" />
+        <Sparkles size={18} aria-hidden="true" />
       </motion.button>
 
       {open && (

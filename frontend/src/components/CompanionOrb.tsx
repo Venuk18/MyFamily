@@ -1,5 +1,4 @@
 import { motion, useReducedMotion } from "framer-motion";
-import { Gamepad2, Mic, Sparkles, Volume2 } from "lucide-react";
 
 export type CompanionState = "idle" | "listening" | "thinking" | "responding" | "hosting";
 
@@ -16,12 +15,12 @@ const STATE_CONFIG: Record<
 > = {
   idle: {
     badge: "Companion Ready",
-    sublabel: "Ask anything or launch an experience",
+    sublabel: "I can just speak and get help instantly",
     ringClass: "orb-state-idle",
   },
   listening: {
     badge: "Listening...",
-    sublabel: "Speak naturally — I'm capturing your voice",
+    sublabel: "Speak naturally — capturing your voice",
     ringClass: "orb-state-listening",
   },
   thinking: {
@@ -48,59 +47,44 @@ export function CompanionOrb({ state, size = "lg", label, onClick }: CompanionOr
   const coreAnimate = prefersReduced
     ? {}
     : state === "listening"
-      ? { scale: [1, 1.09, 1], rotateY: [0, 8, -8, 0] }
+      ? { scale: [1, 1.07, 1], rotate: [0, 12, -12, 0] }
       : state === "thinking"
-        ? { scale: [0.97, 1.05, 0.97], rotate: [0, 180, 360] }
+        ? { scale: [0.98, 1.04, 0.98], rotate: [0, 360] }
         : state === "responding"
-          ? { scale: [1, 1.06, 1] }
+          ? { scale: [1, 1.05, 1] }
           : state === "hosting"
-            ? { y: [0, -6, 0], scale: [1, 1.05, 1] }
-            : { y: [0, -4, 0], scale: [1, 1.02, 1] };
+            ? { y: [0, -5, 0], scale: [1, 1.04, 1] }
+            : { y: [0, -3, 0], scale: [1, 1.02, 1] };
 
   const coreTransition = prefersReduced
     ? { duration: 0 }
     : state === "thinking"
-      ? { duration: 3.2, repeat: Infinity, ease: "linear" as const }
+      ? { duration: 4, repeat: Infinity, ease: "linear" as const }
       : state === "listening"
-        ? { duration: 1.1, repeat: Infinity, ease: "easeInOut" as const }
-        : { duration: 3.6, repeat: Infinity, ease: "easeInOut" as const };
+        ? { duration: 1.2, repeat: Infinity, ease: "easeInOut" as const }
+        : { duration: 4, repeat: Infinity, ease: "easeInOut" as const };
 
   return (
     <div className={`companion-orb-shell companion-orb-${size} ${cfg.ringClass}`}>
       <motion.button
         type="button"
-        className="companion-orb-stage"
+        className="companion-orb-stage eclipse-orb-stage"
         aria-label={label ?? `MyFamily AI Companion (${cfg.badge})`}
         onClick={onClick}
-        whileHover={prefersReduced ? undefined : { scale: 1.04, rotateX: 6, rotateY: -6 }}
-        whileTap={prefersReduced ? undefined : { scale: 0.97 }}
+        whileHover={prefersReduced ? undefined : { scale: 1.04 }}
+        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
         transition={{ type: "spring", stiffness: 260, damping: 20 }}
       >
-        <span className="companion-orb-halo companion-orb-halo-outer" aria-hidden="true" />
-        <span className="companion-orb-halo companion-orb-halo-inner" aria-hidden="true" />
+        <span className="eclipse-ambient-glow" aria-hidden="true" />
         <motion.span
-          className="companion-orb-core"
+          className="eclipse-orb-sphere"
           animate={coreAnimate}
           transition={coreTransition}
           aria-hidden="true"
         >
-          <span className="companion-orb-specular" />
-          <span className="companion-face">
-            <span className="companion-eye companion-eye-l" />
-            <span className="companion-eye companion-eye-r" />
-            <span className="companion-mouth" />
-          </span>
-          <span className="companion-orb-icon">
-            {state === "listening" ? (
-              <Mic size={size === "lg" ? 24 : 18} />
-            ) : state === "hosting" ? (
-              <Gamepad2 size={size === "lg" ? 24 : 18} />
-            ) : state === "responding" ? (
-              <Volume2 size={size === "lg" ? 24 : 18} />
-            ) : (
-              <Sparkles size={size === "lg" ? 24 : 18} />
-            )}
-          </span>
+          <span className="eclipse-rim-warm" />
+          <span className="eclipse-rim-cool" />
+          <span className="eclipse-obsidian-core" />
         </motion.span>
       </motion.button>
 

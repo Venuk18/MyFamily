@@ -3,17 +3,19 @@ import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowUpRight,
   BookOpen,
   Bot,
   CalendarPlus,
   Check,
-  CircleHelp,
   Clock,
   Gamepad2,
   Loader2,
   Megaphone,
+  Mic,
   Pencil,
+  Plus,
   RefreshCw,
   Send,
   SlidersHorizontal,
@@ -316,6 +318,7 @@ export function FamilyAssistantPage() {
   }
 
   const [voiceStatus, setVoiceStatus] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [voiceMode, setVoiceMode] = useState(false);
   const [recentReplyPulse, setRecentReplyPulse] = useState(false);
   const prefersReduced = useReducedMotion();
 
@@ -540,9 +543,6 @@ export function FamilyAssistantPage() {
     (user?.user_metadata?.full_name as string | undefined)?.split(" ")[0] ||
     user?.email?.split("@")[0] ||
     "there";
-  const hourNow = new Date().getHours();
-  const greetingPrefix =
-    hourNow < 12 ? "Good morning" : hourNow < 17 ? "Good afternoon" : "Good evening";
 
   const latestTurn = turns[turns.length - 1];
   const hasActiveHostingProposal = Boolean(
@@ -563,142 +563,78 @@ export function FamilyAssistantPage() {
             : "idle";
 
   return (
-    <div className="assistant-page assistant-studio">
-      <header className="catchup-hero companion-hero">
-        <div className="companion-hero-grid">
-          <div className="companion-orb-column">
-            <CompanionOrb
-              state={companionState}
-              size="lg"
-              label="Ask the companion for a bonding activity"
-              onClick={() => {
-                if (!askMutation.isPending) {
-                  sendQuestion("Suggest something fun for our group.");
-                }
+    <div className="assistant-page assistant-studio nexa-canvas">
+      <header className="nexa-topbar">
+        <div className="nexa-topbar-left">
+          {voiceMode ? (
+            <button
+              type="button"
+              className="nexa-circle-btn"
+              aria-label="Back to assistant"
+              onClick={() => setVoiceMode(false)}
+            >
+              <ArrowLeft size={17} />
+            </button>
+          ) : (
+            <span className="nexa-avatar-badge" aria-hidden="true">
+              {firstName.charAt(0).toUpperCase()}
+            </span>
+          )}
+          <label className="nexa-family-pill">
+            <span className="sr-only">Selected family</span>
+            <select
+              aria-label="Select family"
+              value={selectedFamily.id}
+              onChange={(e) => {
+                setActiveFamilyId(e.target.value);
+                setPendingQuestion(null);
+                setDismissedProactiveKey(null);
               }}
-            />
-          </div>
-
-          <div className="companion-hero-content">
-            <div className="catchup-hero-top">
-              <div>
-                <div className="eyebrow"><span className="eyebrow-line" /> MYFAMILY COMPANION · {greetingPrefix.toUpperCase()}, {firstName.toUpperCase()}</div>
-                <h1>Family AI Assistant</h1>
-                <p>
-                  {greetingPrefix}, {firstName}! Your living companion for <strong>{selectedFamily.name}</strong> — catch up on chats,
-                  launch multiplayer games, plan bonding activities, and co-write stories.
-                </p>
-              </div>
-
-              <div className="form-actions assistant-hero-actions">
-                <label className="catchup-select-wrap">
-                  <span>Selected family</span>
-                  <select
-                    aria-label="Select family"
-                    value={selectedFamily.id}
-                    onChange={(e) => {
-                      setActiveFamilyId(e.target.value);
-                      setPendingQuestion(null);
-                      setDismissedProactiveKey(null);
-                    }}
-                  >
-                    {families.map((fam) => (
-                      <option key={fam.id} value={fam.id}>
-                        {fam.name} ({fam.member_count} members)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  className="button button-outline"
-                  onClick={async () => {
-                    try {
-                      await startNewAssistantSession(selectedFamily.id);
-                    } catch {
-                      // ignore if migration 013 not yet applied
-                    }
-                    setPendingQuestion(null);
-                    composerRef.current?.focus();
-                  }}
-                >
-                  <RefreshCw size={14} aria-hidden="true" /> New Chat
-                </button>
-                <button type="button" className="button button-outline" onClick={() => setShowStories(true)}>
-                  <BookOpen size={14} aria-hidden="true" /> Stories
-                </button>
-                <button type="button" className="button button-outline" onClick={() => setShowPrefs(true)}>
-                  <SlidersHorizontal size={14} aria-hidden="true" /> Preferences
-                </button>
-              </div>
-            </div>
-
-            <div className="companion-launchers">
-              <button
-                type="button"
-                className="companion-launcher-card surface-3d"
-                onClick={() => sendQuestion("Create a fun group game for us.")}
-                disabled={askMutation.isPending}
-              >
-                <Gamepad2 size={16} aria-hidden="true" />
-                <div>
-                  <strong>Launch a Game</strong>
-                  <span>AI-hosted multiplayer round</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="companion-launcher-card surface-3d"
-                onClick={() => sendQuestion("Catch me up on recent chats.")}
-                disabled={askMutation.isPending}
-              >
-                <Sparkles size={16} aria-hidden="true" />
-                <div>
-                  <strong>Quick Catch-Up</strong>
-                  <span>Decisions, plans &amp; tasks</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="companion-launcher-card surface-3d"
-                onClick={() => sendQuestion("Tell us a fun collaborative story.")}
-                disabled={askMutation.isPending}
-              >
-                <BookOpen size={16} aria-hidden="true" />
-                <div>
-                  <strong>Co-Write a Story</strong>
-                  <span>Interactive chapters &amp; twists</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="companion-launcher-card surface-3d"
-                onClick={() => sendQuestion("Suggest something fun for our group.")}
-                disabled={askMutation.isPending}
-              >
-                <CalendarPlus size={16} aria-hidden="true" />
-                <div>
-                  <strong>Bonding Activity</strong>
-                  <span>Ideas &amp; group voting</span>
-                </div>
-              </button>
-            </div>
-
-            <details className="assistant-suggestions"><summary>More suggested questions</summary>
-            <div className="suggested-questions">
-              {SUGGESTED_QUESTIONS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  className="question-chip"
-                  onClick={() => { setQuestionInput(q); composerRef.current?.focus(); }}
-                >
-                  {q}
-                </button>
+            >
+              {families.map((fam) => (
+                <option key={fam.id} value={fam.id}>
+                  {fam.name} ({fam.member_count} members)
+                </option>
               ))}
-            </div>
-            </details>
-          </div>
+            </select>
+          </label>
+        </div>
+
+        <h1 className="nexa-title">
+          {voiceMode ? "Your Voice Assistant" : "Family AI Assistant"}
+        </h1>
+
+        <div className="nexa-topbar-actions">
+          <button
+            type="button"
+            className="nexa-glass-btn"
+            onClick={async () => {
+              try {
+                await startNewAssistantSession(selectedFamily.id);
+              } catch {
+                // ignore if migration 013 not yet applied
+              }
+              setPendingQuestion(null);
+              setVoiceMode(false);
+              composerRef.current?.focus();
+            }}
+          >
+            <RefreshCw size={13} aria-hidden="true" /> <span>New Chat</span>
+          </button>
+          <button type="button" className="nexa-glass-btn" onClick={() => setShowStories(true)}>
+            <BookOpen size={13} aria-hidden="true" /> <span>Stories</span>
+          </button>
+          <button type="button" className="nexa-glass-btn" onClick={() => setShowPrefs(true)}>
+            <SlidersHorizontal size={13} aria-hidden="true" /> <span>Preferences</span>
+          </button>
+          <button
+            type="button"
+            className={`nexa-circle-btn ${voiceMode ? "nexa-circle-active" : ""}`}
+            aria-label={voiceMode ? "Exit voice assistant" : "Open voice assistant"}
+            onClick={() => setVoiceMode((v) => !v)}
+          >
+            <Mic size={16} />
+          </button>
         </div>
       </header>
 
@@ -708,7 +644,7 @@ export function FamilyAssistantPage() {
         );
         if (!activeConvSummary) return null;
         return (
-          <section className="panel proactive-banner" aria-label="Unread companion message">
+          <section className="nexa-glass-banner" aria-label="Unread companion message">
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span className="unread-pill">{activeConvSummary.unread_count}</span>
@@ -716,7 +652,7 @@ export function FamilyAssistantPage() {
                   <strong>MyFamily Assistant</strong> sent you a direct message: {activeConvSummary.last_message_preview}
                 </span>
               </div>
-              <Link to={`/chat?assistant=${encodeURIComponent(selectedFamily.id)}`} className="button button-dark">
+              <Link to={`/chat?assistant=${encodeURIComponent(selectedFamily.id)}`} className="nexa-glass-btn nexa-glass-btn-accent">
                 Reply in Messages →
               </Link>
             </div>
@@ -725,23 +661,23 @@ export function FamilyAssistantPage() {
       })()}
 
       {activeProactive && (
-        <section className="panel proactive-banner" aria-label="Proactive suggestion">
+        <section className="nexa-glass-banner" aria-label="Proactive suggestion">
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
             <div style={{ display: "grid", gap: 4, flex: "1 1 280px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#4d664e", fontWeight: 700 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "#ffd2a6" }}>
                 <Sparkles size={14} aria-hidden="true" />
                 <span>{activeProactive.title}</span>
                 {activeProactive.is_fictional && (
-                  <span className="role-badge role-member">Fictional</span>
+                  <span className="nexa-badge">Fictional</span>
                 )}
               </div>
               <p style={{ margin: 0, fontSize: 13 }}>{activeProactive.message}</p>
-              <p className="muted-copy" style={{ margin: 0, fontSize: 11.5 }}>{activeProactive.rationale}</p>
+              <p style={{ margin: 0, fontSize: 11.5, opacity: 0.78 }}>{activeProactive.rationale}</p>
             </div>
             <div className="form-actions">
               <button
                 type="button"
-                className="button button-dark"
+                className="nexa-glass-btn nexa-glass-btn-accent"
                 disabled={proactiveFeedbackMutation.isPending}
                 onClick={() => proactiveFeedbackMutation.mutate({ item: activeProactive, action: "accepted", rating: "useful" })}
               >
@@ -749,7 +685,7 @@ export function FamilyAssistantPage() {
               </button>
               <button
                 type="button"
-                className="button button-outline"
+                className="nexa-glass-btn"
                 disabled={proactiveFeedbackMutation.isPending}
                 onClick={() => proactiveFeedbackMutation.mutate({ item: activeProactive, action: "snoozed" })}
               >
@@ -757,7 +693,7 @@ export function FamilyAssistantPage() {
               </button>
               <button
                 type="button"
-                className="button button-outline"
+                className="nexa-glass-btn"
                 disabled={proactiveFeedbackMutation.isPending}
                 onClick={() => proactiveFeedbackMutation.mutate({ item: activeProactive, action: "dismissed", rating: "not_useful" })}
               >
@@ -765,7 +701,7 @@ export function FamilyAssistantPage() {
               </button>
               <button
                 type="button"
-                className="button button-outline"
+                className="nexa-glass-btn"
                 disabled={pauseProactiveMutation.isPending}
                 onClick={() => pauseProactiveMutation.mutate({ familyId: selectedFamily.id, paused: true })}
               >
@@ -776,19 +712,135 @@ export function FamilyAssistantPage() {
         </section>
       )}
 
-      <section className="panel assistant-chat-panel assistant-studio-chat">
-        <div className="assistant-thread" ref={threadRef} role="log" aria-label="Assistant conversation" aria-live="polite">
-          {turns.length === 0 && !pendingQuestion ? (
-            <div className="assistant-empty">
-              <CircleHelp size={28} aria-hidden="true" />
-              <strong>Ask anything or start an experience with {selectedFamily.name}</strong>
-              <p>
-                Click one of the quick actions above, use the mic to speak, or type a message below.
-                Proposals always require your confirmation before creating anything.
-              </p>
+      {voiceMode ? (
+        <section className="nexa-voice-stage" aria-label="Voice assistant stage">
+          <div className="nexa-voice-prompt">
+            <h2>Hi, 👋 I&apos;m Your Voice Assistant.</h2>
+            <p>How Can I Help {selectedFamily.name}?</p>
+          </div>
+
+          <CompanionOrb
+            state={companionState}
+            size="lg"
+            label="Ask the companion for a bonding activity"
+            onClick={() => {
+              if (!askMutation.isPending) {
+                sendQuestion("Suggest something fun for our group.");
+                setVoiceMode(false);
+              }
+            }}
+          />
+
+          <p className="nexa-voice-caption">
+            {pendingQuestion
+              ? `Thinking about "${pendingQuestion}"...`
+              : "I can just speak and get help instantly, it feels like having a personal companion ready anytime."}
+          </p>
+
+          <div className="nexa-voice-dock">
+            <button
+              type="button"
+              className="nexa-circle-btn nexa-circle-lg"
+              aria-label="Switch to text chat"
+              onClick={() => {
+                setVoiceMode(false);
+                composerRef.current?.focus();
+              }}
+            >
+              <Pencil size={18} />
+            </button>
+            <div className="nexa-voice-mic-hero">
+              <VoiceMicRecorder
+                disabled={askMutation.isPending}
+                onStatusChange={setVoiceStatus}
+                onTranscribed={(text) => {
+                  setQuestionInput((prev) => (prev ? `${prev} ${text}` : text));
+                  setVoiceMode(false);
+                }}
+              />
             </div>
-          ) : (
-            turns.map((turn) => (
+            <button
+              type="button"
+              className="nexa-circle-btn nexa-circle-lg"
+              aria-label="Close voice mode"
+              onClick={() => setVoiceMode(false)}
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </section>
+      ) : (
+        <section className="nexa-chat-shell assistant-studio-chat">
+          {turns.length === 0 && !pendingQuestion ? (
+            <div className="nexa-welcome-stage">
+              <div className="nexa-welcome-hero">
+                <CompanionOrb
+                  state={companionState}
+                  size="md"
+                  label="Ask the companion for a bonding activity"
+                  onClick={() => {
+                    if (!askMutation.isPending) {
+                      sendQuestion("Suggest something fun for our group.");
+                    }
+                  }}
+                />
+                <h2>Welcome, {firstName} 👋</h2>
+                <p>How May I Assist You Today?</p>
+              </div>
+
+              <div className="nexa-chip-grid">
+                <button
+                  type="button"
+                  className="nexa-chip-pill"
+                  onClick={() => sendQuestion("Create a fun group game for us.")}
+                  disabled={askMutation.isPending}
+                >
+                  <Gamepad2 size={14} aria-hidden="true" /> Launch a Game
+                </button>
+                <button
+                  type="button"
+                  className="nexa-chip-pill"
+                  onClick={() => sendQuestion("Catch me up on recent chats.")}
+                  disabled={askMutation.isPending}
+                >
+                  <Sparkles size={14} aria-hidden="true" /> Quick Catch-Up
+                </button>
+                <button
+                  type="button"
+                  className="nexa-chip-pill"
+                  onClick={() => sendQuestion("Tell us a fun collaborative story.")}
+                  disabled={askMutation.isPending}
+                >
+                  <BookOpen size={14} aria-hidden="true" /> Co-Write Story
+                </button>
+                <button
+                  type="button"
+                  className="nexa-chip-pill"
+                  onClick={() => sendQuestion("Suggest something fun for our group.")}
+                  disabled={askMutation.isPending}
+                >
+                  <CalendarPlus size={14} aria-hidden="true" /> Bonding Activity
+                </button>
+                {SUGGESTED_QUESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="nexa-chip-pill question-chip"
+                    onClick={() => {
+                      setQuestionInput(q);
+                      composerRef.current?.focus();
+                    }}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="assistant-thread nexa-thread" ref={threadRef} role="log" aria-label="Assistant conversation" aria-live="polite">
+            {turns.length === 0 && !pendingQuestion ? null : (
+              turns.map((turn) => (
               <motion.div
                 key={turn.id}
                 className="assistant-turn"
@@ -1389,13 +1441,21 @@ export function FamilyAssistantPage() {
           )}
         </div>
 
-        <form className="chat-composer assistant-composer" onSubmit={handleSubmit}>
+        <form className="nexa-composer-pill assistant-composer" onSubmit={handleSubmit}>
+          <button
+            type="button"
+            className="nexa-circle-btn"
+            aria-label="Toggle voice assistant"
+            onClick={() => setVoiceMode(true)}
+          >
+            <Plus size={16} />
+          </button>
           <input
             type="text"
-            className="chat-composer-input"
+            className="nexa-composer-input"
             ref={composerRef}
             aria-label="Ask a question about your family"
-            placeholder={`Ask ${selectedFamily.name} assistant...`}
+            placeholder="Any Questions...?"
             value={questionInput}
             onChange={(e) => setQuestionInput(e.target.value)}
             disabled={askMutation.isPending}
@@ -1407,7 +1467,7 @@ export function FamilyAssistantPage() {
           />
           <button
             type="submit"
-            className="button button-dark chat-send-btn"
+            className="nexa-send-btn"
             aria-label="Ask"
             disabled={askMutation.isPending || !questionInput.trim()}
           >
@@ -1416,6 +1476,7 @@ export function FamilyAssistantPage() {
           </button>
         </form>
       </section>
+      )}
 
       {showPrefs && (
         <AssistantPreferencesDrawer
