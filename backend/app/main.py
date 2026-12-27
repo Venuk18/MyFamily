@@ -99,6 +99,7 @@ app.include_router(catchup.router)
 app.include_router(assistant.router)
 app.include_router(voice.router)
 app.include_router(dev.router)
+app.include_router(dev.demo_router)
 
 
 @app.get("/health", tags=["health"])

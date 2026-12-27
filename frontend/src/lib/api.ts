@@ -13,8 +13,13 @@ export type Profile = {
   full_name: string;
   avatar_url?: string | null;
   preferred_language?: string;
+  is_demo_account?: boolean;
   created_at?: string | null;
 };
+
+export function checkDemoAccess(): Promise<{ demo_access: boolean; user_id: string }> {
+  return apiFetch<{ demo_access: boolean; user_id: string }>("/api/demo/access");
+}
 
 export const SUPPORTED_LANGUAGES = [
   { code: "en-IN", label: "English" },

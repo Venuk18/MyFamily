@@ -14,6 +14,7 @@ class ProfileResponse(BaseModel):
     full_name: str
     avatar_url: str | None = None
     preferred_language: str = "en-IN"
+    is_demo_account: bool = False
     created_at: str | None = None
 
 

@@ -1,3 +1,4 @@
+import os
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -12,6 +13,28 @@ from app.supabase_client import get_supabase_admin
 router = APIRouter(prefix="/api/profiles", tags=["profiles"])
 
 USERNAME_PATTERN = re.compile(r"^[a-z0-9_]{3,30}$")
+
+
+def is_demo_account_eligible(profile_row: dict | None, email: str | None = None) -> bool:
+    """
+    Determine whether an authenticated user is a designated demo account.
+    Controlled exclusively by backend database attribute or server allowlist env vars.
+    """
+    if profile_row and bool(profile_row.get("is_demo_account", False)):
+        return True
+    allowed_emails = {
+        e.strip().lower()
+        for e in os.getenv("DEMO_ALLOWED_EMAILS", "").split(",")
+        if e.strip()
+    }
+    allowed_ids = {
+        uid.strip()
+        for uid in os.getenv("DEMO_ALLOWED_USER_IDS", "").split(",")
+        if uid.strip()
+    }
+    row_id = str(profile_row.get("id") or "") if profile_row else ""
+    row_email = (email or (profile_row.get("email") if profile_row else "") or "").strip().lower()
+    return bool((row_id and row_id in allowed_ids) or (row_email and row_email in allowed_emails))
 
 
 def _normalize_and_validate_username(raw_username: str) -> str:
@@ -71,13 +94,13 @@ async def get_my_profile(
     try:
         result = (
             supabase.table("profiles")
-            .select("id, email, username, full_name, avatar_url, preferred_language, created_at")
+            .select("id, email, username, full_name, avatar_url, preferred_language, is_demo_account, created_at")
             .eq("id", current_user.id)
             .limit(1)
             .execute()
         )
     except APIError as exc:
-        if getattr(exc, "code", None) == "42703":
+        if getattr(exc, "code", None) in ("42703", "PGRST204"):
             result = (
                 supabase.table("profiles")
                 .select("id, email, username, full_name, avatar_url, created_at")
@@ -95,6 +118,7 @@ async def get_my_profile(
         )
     row = dict(result.data[0])
     row.setdefault("preferred_language", "en-IN")
+    row["is_demo_account"] = is_demo_account_eligible(row, current_user.email)
     return ProfileResponse(**row)
 
 

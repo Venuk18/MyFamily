@@ -14,7 +14,6 @@ export function HomePage() {
           </div>
         </div>
         <div className="landing-nav-actions">
-          <Link to="/demo" className="button button-outline">Explore Demo</Link>
           <Link to="/login" className="button button-outline">Sign in</Link>
           <Link to="/register" className="button button-dark">Get started</Link>
         </div>
@@ -35,9 +34,6 @@ export function HomePage() {
             </Link>
             <Link to="/login" className="button button-outline landing-cta">
               Sign in
-            </Link>
-            <Link to="/demo" className="button button-outline landing-cta">
-              <Sparkles size={15} /> Explore Demo Family
             </Link>
           </div>
           <CircleArtwork />

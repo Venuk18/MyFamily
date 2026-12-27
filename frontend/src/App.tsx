@@ -27,7 +27,6 @@ import {
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { DevAccountSwitcher } from "./components/DevAccountSwitcher";
 import { CircleArtwork } from "./components/CircleArtwork";
 import { FloatingCompanion } from "./components/FloatingCompanion";
 import { useAuth } from "./context/AuthContext";
@@ -39,7 +38,7 @@ import {
 } from "./data/demoFamily";
 import { CatchUpPage } from "./features/catchup/CatchUpPage";
 import { ChatPage } from "./features/chat/ChatPage";
-import { getMyProfile, listFamilies, listFamilyMembers, listMyConversations } from "./lib/api";
+import { checkDemoAccess, getMyProfile, listFamilies, listFamilyMembers, listMyConversations } from "./lib/api";
 import type { Family, Profile } from "./lib/api";
 import { CreateFamilyPage } from "./pages/CreateFamilyPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -84,7 +83,6 @@ const realNavigation = [
   { label: "Groups & Members", path: "/members", icon: UsersRound },
   { label: "Create Group", path: "/families/new", icon: Plus },
   { label: "Settings", path: "/profile", icon: Settings2 },
-  { label: "Explore Demo", path: "/demo", icon: Users },
 ];
 
 const demoNavigation = [
@@ -105,6 +103,33 @@ async function getHealth(): Promise<HealthResponse> {
   return response.json() as Promise<HealthResponse>;
 }
 
+function DemoGuard({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const demoQuery = useQuery({
+    queryKey: ["demo-access", user?.id],
+    queryFn: checkDemoAccess,
+    enabled: Boolean(user?.id),
+    retry: false,
+  });
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (demoQuery.isPending) {
+    return (
+      <div className="auth-shell">
+        <div className="status-banner status-info">
+          <Loader2 size={16} className="spin" /> Verifying demo access...
+        </div>
+      </div>
+    );
+  }
+  if (demoQuery.isError || !demoQuery.data?.demo_access) {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+}
+
 function App() {
   const { user, loading } = useAuth();
   const location = useLocation();
@@ -121,8 +146,8 @@ function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" replace /> : <><LoginPage /><DevAccountSwitcher /></>} />
-      <Route path="/register" element={user ? <Navigate to="/" replace /> : <><RegisterPage /><DevAccountSwitcher /></>} />
+      <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
+      <Route path="/register" element={user ? <Navigate to="/" replace /> : <RegisterPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
@@ -130,18 +155,20 @@ function App() {
         element={user ? <AuthenticatedShell><JoinFamilyPage /></AuthenticatedShell> : <JoinFamilyPage />}
       />
 
-      {/* Isolated Demo Explorer (never mixes with real user data) */}
+      {/* Designated Demo Explorer (backend-verified demo accounts only) */}
       <Route
         path="/demo/*"
         element={
-          <DemoShell>
-            <Routes>
-              <Route path="/" element={<DashboardPage />} />
-              <Route path="/chat" element={<ChatPage />} />
-              <Route path="/catch-up" element={<CatchUpPage />} />
-              <Route path="*" element={<DemoFuturePage />} />
-            </Routes>
-          </DemoShell>
+          <DemoGuard>
+            <DemoShell>
+              <Routes>
+                <Route path="/" element={<DashboardPage />} />
+                <Route path="/chat" element={<ChatPage />} />
+                <Route path="/catch-up" element={<CatchUpPage />} />
+                <Route path="*" element={<DemoFuturePage />} />
+              </Routes>
+            </DemoShell>
+          </DemoGuard>
         }
       />
 
@@ -167,10 +194,7 @@ function App() {
               </Routes>
             </AuthenticatedShell>
           ) : location.pathname === "/" ? (
-            <>
-              <HomePage />
-              <DevAccountSwitcher />
-            </>
+            <HomePage />
           ) : (
             <Navigate
               to={`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`}
@@ -336,7 +360,7 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
           {[
             { title: "Workspace", paths: ["/", "/chat", "/catch-up", "/assistant"] },
             { title: "Create & play", paths: ["/activities", "/games", "/tasks"] },
-            { title: "Manage", paths: ["/members", "/families/new", "/profile", "/demo"] },
+            { title: "Manage", paths: ["/members", "/families/new", "/profile"] },
           ].map((group) => (
             <div className="nav-group" key={group.title}>
               <div className="nav-group-title">{group.title}</div>
@@ -359,6 +383,19 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
             </div>
           ))}
         </nav>
+
+        {profile?.is_demo_account && (
+          <div style={{ marginTop: 8 }}>
+            <NavLink
+              to="/demo"
+              onClick={() => { closeMobileNav(); setSwitcherOpen(false); }}
+              className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`}
+            >
+              <Users size={19} strokeWidth={1.8} />
+              <span>Explore Demo</span>
+            </NavLink>
+          </div>
+        )}
 
         <div className="sidebar-members">
           <div className="sidebar-label">
@@ -466,9 +503,21 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
             <span>Activities</span>
           </NavLink>
         </nav>
+
+        {profile?.is_demo_account && (
+          <div style={{ marginTop: 8 }}>
+            <NavLink
+              to="/demo"
+              onClick={() => { closeMobileNav(); setSwitcherOpen(false); }}
+              className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`}
+            >
+              <Users size={19} strokeWidth={1.8} />
+              <span>Explore Demo</span>
+            </NavLink>
+          </div>
+        )}
       </main>
       <FloatingCompanion />
-      <DevAccountSwitcher />
     </div>
   );
 }

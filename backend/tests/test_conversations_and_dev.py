@@ -193,3 +193,32 @@ def test_user_id_lookup_and_direct_chat_reuse_and_self_guard() -> None:
         assert dm1.json()["id"] == dm2.json()["id"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_demo_access_restricted_to_designated_accounts(monkeypatch: MonkeyPatch) -> None:
+    fake = MessagingFakeSupabase()
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        # Unauthenticated rejected
+        assert client.get("/api/demo/access").status_code == 401
+
+        # Normal registered user cannot access /api/demo/access and has is_demo_account=False
+        me_normal = client.get("/api/profiles/me", headers=_auth("token-member"))
+        assert me_normal.status_code == 200
+        assert me_normal.json()["is_demo_account"] is False
+        assert client.get("/api/demo/access", headers=_auth("token-member")).status_code == 403
+
+        # Designated demo account via DB flag (profiles.is_demo_account = True)
+        fake.db["profiles"][0]["is_demo_account"] = True
+        me_demo = client.get("/api/profiles/me", headers=_auth("token-owner"))
+        assert me_demo.status_code == 200
+        assert me_demo.json()["is_demo_account"] is True
+        acc_demo = client.get("/api/demo/access", headers=_auth("token-owner"))
+        assert acc_demo.status_code == 200
+        assert acc_demo.json()["demo_access"] is True
+
+        # Designated demo account via backend allowlist env var
+        monkeypatch.setenv("DEMO_ALLOWED_EMAILS", "member@example.com")
+        assert client.get("/api/demo/access", headers=_auth("token-member")).status_code == 200
+    finally:
+        app.dependency_overrides.clear()

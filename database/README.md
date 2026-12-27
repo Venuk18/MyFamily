@@ -34,3 +34,5 @@ Run these SQL migrations in order in your Supabase project's **SQL Editor**
 13. `migrations/013_proactive_companion_messaging.sql` — adds `assistant_conversations`,
     `assistant_messages`, `proactive_scheduler_runs`, and extends preferences/events
     for autonomous direct messaging, delivery/read tracking, and distributed locking.
+14. `migrations/014_demo_access_control.sql` — adds `is_demo_account` (default `false`)
+    to `public.profiles` so demo access is restricted to designated accounts.
