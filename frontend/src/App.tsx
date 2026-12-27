@@ -28,7 +28,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { DevAccountSwitcher } from "./components/DevAccountSwitcher";
-import { CompanionOrb } from "./components/CompanionOrb";
+import { CircleArtwork } from "./components/CircleArtwork";
 import { useAuth } from "./context/AuthContext";
 import {
   CURRENT_DEMO_USER_ID,
@@ -243,6 +243,20 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
     realNavigation.find((item) => item.path === location.pathname)?.label ??
     (location.pathname === "/join" ? "Join Group" : "Workspace");
 
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") closeMobileNav();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileNavOpen, closeMobileNav]);
+
   async function handleSignOut() {
     await signOut();
     navigate("/login", { replace: true });
@@ -318,11 +332,19 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
 
         <div className="sidebar-label">YOUR SPACE</div>
         <nav className="main-nav" aria-label="Main navigation">
-          {realNavigation.map(({ label, path, icon: Icon, showUnread, accent }) => (
+          {[
+            { title: "Workspace", paths: ["/", "/chat", "/catch-up", "/assistant"] },
+            { title: "Create & play", paths: ["/activities", "/games", "/tasks"] },
+            { title: "Manage", paths: ["/members", "/families/new", "/profile", "/demo"] },
+          ].map((group) => (
+            <div className="nav-group" key={group.title}>
+              <div className="nav-group-title">{group.title}</div>
+              {realNavigation.filter(item => group.paths.includes(item.path)).map(({ label, path, icon: Icon, showUnread, accent }) => (
             <NavLink
               key={path}
               to={path}
               end={path === "/"}
+              onClick={() => { closeMobileNav(); setSwitcherOpen(false); }}
               className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""} ${accent ? "nav-link-accent" : ""}`}
             >
               <Icon size={19} strokeWidth={1.8} />
@@ -332,6 +354,8 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
               )}
               {accent && <span className="nav-sparkle"><Sparkles size={14} /></span>}
             </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
 
@@ -359,6 +383,9 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="sidebar-bottom">
+          <button type="button" className="sidebar-mobile-signout" onClick={handleSignOut}>
+            <LogOut size={17} aria-hidden="true" /> Sign out
+          </button>
           <div className="privacy-note"><Heart size={15} /> Private &amp; encrypted</div>
           <NavLink to="/profile" className={({ isActive }) => `profile-link ${isActive ? "nav-link-active" : ""}`}>
             <div className="avatar avatar-profile">{userInitial}</div>
@@ -373,9 +400,13 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
 
       <main className="main-content">
         <header className="topbar">
-          <button className="icon-button mobile-menu" aria-label="Open navigation menu" onClick={toggleMobileNav}>
+          <button className="icon-button mobile-menu" aria-label="Open navigation menu" aria-expanded={mobileNavOpen} onClick={toggleMobileNav}>
             <Menu size={21} />
           </button>
+          <Link to="/" className="mobile-brand" aria-label="MyFamily home">
+            <span className="brand-mark"><Heart size={17} fill="currentColor" /></span>
+            <span>my family</span>
+          </Link>
           <div className="breadcrumb">
             <span>{activeFamily ? activeFamily.name : "My Family"}</span>
             <ChevronRight size={14} />
@@ -463,7 +494,7 @@ function RealDashboard() {
       <div className="welcome-row">
         <div>
           <div className="eyebrow"><span className="eyebrow-line" /> YOUR PRIVATE WORKSPACE</div>
-          <h1>Good evening, {displayName.split(" ")[0]} <span className="wave">✳</span></h1>
+          <h1>{new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 17 ? "Good afternoon" : "Good evening"}, {displayName.split(" ")[0]}</h1>
           <p className="welcome-subtitle">
             {families.length} {families.length === 1 ? "group" : "groups"} · {totalUnread} unread{" "}
             {totalUnread === 1 ? "message" : "messages"}
@@ -479,47 +510,40 @@ function RealDashboard() {
         </div>
       </div>
 
-      <section className="panel companion-hero" style={{ marginBottom: 22, padding: 22 }}>
-        <div className="companion-hero-grid">
-          <div className="companion-orb-column">
-            <CompanionOrb
-              state="idle"
-              size="lg"
-              onClick={() => navigate("/assistant")}
-            />
-          </div>
-          <div className="companion-hero-content">
-            <div className="catchup-tag"><Sparkles size={14} /> MYFAMILY INTERACTIVE STUDIO</div>
-            <h2 style={{ margin: "6px 0 6px", fontFamily: "Georgia, serif", fontSize: "clamp(22px, 2.6vw, 28px)", fontWeight: 500 }}>
-              Bring your circle together today.
-            </h2>
-            <p className="muted-copy" style={{ margin: 0, fontSize: 13 }}>
-              {totalUnread > 0
-                ? `You have ${totalUnread} unread messages across your groups — catch up, launch a live game, or co-create an activity.`
-                : "Launch a multiplayer game, co-write a story, or ask your AI companion what your group should do next."}
-            </p>
-            <div className="companion-launchers">
-              <button type="button" className="companion-launcher-card surface-3d" onClick={() => navigate("/assistant")}>
-                <Sparkles size={16} aria-hidden="true" />
-                <div><strong>Ask Companion</strong><span>Ideas, plans &amp; stories</span></div>
-              </button>
-              <button type="button" className="companion-launcher-card surface-3d" onClick={() => navigate("/games")}>
-                <Gamepad2 size={16} aria-hidden="true" />
-                <div><strong>Play a Game</strong><span>Live multiplayer rooms</span></div>
-              </button>
-              <button type="button" className="companion-launcher-card surface-3d" onClick={() => navigate("/activities")}>
-                <CalendarDays size={16} aria-hidden="true" />
-                <div><strong>Activities</strong><span>Vote &amp; plan together</span></div>
-              </button>
-              <button type="button" className="companion-launcher-card surface-3d" onClick={() => navigate("/catch-up")}>
-                <MessageCircle size={16} aria-hidden="true" />
-                <div><strong>Catch-Up AI</strong><span>{totalUnread > 0 ? `${totalUnread} unread` : "Summarize chats"}</span></div>
-              </button>
-            </div>
-          </div>
+      <section className="dashboard-feature" aria-labelledby="dashboard-feature-title">
+        <div className="dashboard-feature-copy">
+          <div className="feature-kicker"><Sparkles size={15} aria-hidden="true" /> YOUR AI COMPANION</div>
+          <h2 id="dashboard-feature-title">Bring your circle together.</h2>
+          <p>
+            {totalUnread > 0
+              ? `You have ${totalUnread} unread messages across your groups. Catch up, plan something or start a shared story.`
+              : "Plan a gathering, play a game or start a shared story with your companion."}
+          </p>
+          <Link to="/assistant" className="button feature-cta">
+            Ask your companion <ArrowRight size={17} aria-hidden="true" />
+          </Link>
         </div>
+        <CircleArtwork />
       </section>
 
+      <section className="dashboard-shortcuts" aria-label="Quick actions">
+        {[
+          { title: "Play a game", detail: "Multiplayer rooms", path: "/games", icon: Gamepad2, tone: "sage" },
+          { title: "Plan an activity", detail: "Ideas and voting", path: "/activities", icon: CalendarDays, tone: "coral" },
+          { title: "Catch up", detail: "Summarize chats", path: "/catch-up", icon: MessageCircle, tone: "gold" },
+          { title: "Write a story", detail: "Create together", path: "/assistant", icon: Sparkles, tone: "lilac" },
+        ].map(({ title, detail, path, icon: Icon, tone }) => (
+          <Link key={title} to={path} className={`dashboard-shortcut shortcut-${tone}`}
+            state={title === "Write a story" ? { openStories: true } : undefined}
+            >
+            <span className="shortcut-icon"><Icon size={22} strokeWidth={1.7} aria-hidden="true" /></span>
+            <span className="shortcut-copy"><strong>{title}</strong><small>{detail}</small></span>
+            <ArrowRight size={16} className="shortcut-arrow" aria-hidden="true" />
+          </Link>
+        ))}
+      </section>
+
+      <div className="dashboard-section-heading"><div><span className="section-overline">YOUR WORKSPACE</span><h2>At a glance</h2></div></div>
       <div className="dashboard-grid">
         <section className="panel form-panel">
           <div className="panel-heading">

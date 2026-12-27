@@ -1,5 +1,6 @@
 import { ArrowRight, CheckCircle2, Heart, Lock, MessageCircle, Sparkles, UsersRound } from "lucide-react";
 import { Link } from "react-router-dom";
+import { CircleArtwork } from "../components/CircleArtwork";
 
 export function HomePage() {
   return (
@@ -39,6 +40,7 @@ export function HomePage() {
               <Sparkles size={15} /> Explore Demo Family
             </Link>
           </div>
+          <CircleArtwork />
         </section>
 
         <section className="landing-features">

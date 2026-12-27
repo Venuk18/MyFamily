@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { CompanionOrb } from "../components/CompanionOrb";
 import type { CompanionState } from "../components/CompanionOrb";
 import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
@@ -158,7 +158,8 @@ export function FamilyAssistantPage() {
   const [activityDrafts, setActivityDrafts] = useState<Record<string, { title: string; activity_date: string; location: string }>>({});
   const [gameInviteSelections, setGameInviteSelections] = useState<Record<string, string[]>>({});
   const [showPrefs, setShowPrefs] = useState(false);
-  const [showStories, setShowStories] = useState(false);
+  const location = useLocation();
+  const [showStories, setShowStories] = useState(Boolean((location.state as { openStories?: boolean } | null)?.openStories));
   const [dismissedProactiveKey, setDismissedProactiveKey] = useState<string | null>(null);
 
   useEffect(() => {
