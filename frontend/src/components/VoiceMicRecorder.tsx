@@ -42,6 +42,7 @@ export function VoiceMicRecorder({ disabled = false, onTranscribed, onStatusChan
   const chunksRef = useRef<Blob[]>([]);
   const cancelledRef = useRef(false);
   const durationRef = useRef(0);
+  const mountedRef = useRef(false);
 
   useEffect(() => {
     durationRef.current = durationSec;
@@ -62,7 +63,16 @@ export function VoiceMicRecorder({ disabled = false, onTranscribed, onStatusChan
   }, [status]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      const recorder = mediaRecorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        if (recorder.state === "recording") recorder.stop();
+      }
       streamRef.current?.getTracks().forEach((track) => track.stop());
     };
   }, []);
@@ -99,6 +109,10 @@ export function VoiceMicRecorder({ disabled = false, onTranscribed, onStatusChan
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       const mimeType = pickSupportedMimeType();

@@ -3,11 +3,13 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.routes.assistant import reset_assistant_rate_limit
 from app.supabase_client import get_supabase_admin
 from tests.test_activities import ActivitiesFakeSupabase, _auth
 
 
 def test_draft_is_scoped_and_never_sends():
+    reset_assistant_rate_limit()
     fake = ActivitiesFakeSupabase()
     app.dependency_overrides[get_supabase_admin] = lambda: fake
     try:
@@ -29,3 +31,4 @@ def test_draft_is_scoped_and_never_sends():
             assert response.json()["clarification"]
     finally:
         app.dependency_overrides.clear()
+        reset_assistant_rate_limit()

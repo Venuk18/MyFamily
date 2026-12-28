@@ -18,6 +18,8 @@ const getPreferencesMock = vi.fn();
 const updatePreferencesMock = vi.fn();
 const listStoriesMock = vi.fn();
 const contributeStoryMock = vi.fn();
+const startNewSessionMock = vi.fn();
+const historyMock = vi.fn();
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ user: { id: "u1", email: "arjun@example.com" }, loading: false }),
@@ -39,6 +41,8 @@ vi.mock("../lib/api", async (importOriginal) => {
     updateExperiencePreferences: (...args: unknown[]) => updatePreferencesMock(...args),
     listFamilyStories: (...args: unknown[]) => listStoriesMock(...args),
     contributeToStory: (...args: unknown[]) => contributeStoryMock(...args),
+    startNewAssistantSession: (...args: unknown[]) => startNewSessionMock(...args),
+    getProactiveConversationMessages: (...args: unknown[]) => historyMock(...args),
   };
 });
 
@@ -69,6 +73,8 @@ describe("FamilyAssistantPage", () => {
     updatePreferencesMock.mockReset();
     listStoriesMock.mockReset();
     contributeStoryMock.mockReset();
+    startNewSessionMock.mockReset().mockResolvedValue({ status: "new_session_ready", conversation_id: "c1" });
+    historyMock.mockReset().mockResolvedValue([]);
     listMembersMock.mockResolvedValue([
       { user_id: "u1", full_name: "Arjun Sharma", role: "owner" },
       { user_id: "u2", full_name: "Priya Sharma", role: "member" },
@@ -79,6 +85,24 @@ describe("FamilyAssistantPage", () => {
       { id: "fam-1", name: "The Sharmas", kind: "family", created_by: "u1", role: "owner", member_count: 6 },
       { id: "fam-2", name: "College Friends", kind: "friends", created_by: "u2", role: "member", member_count: 6 },
     ]);
+  });
+
+  it("starts a fresh visible chat and opens voice mode without sending a prompt", async () => {
+    askFamilyAssistantMock.mockResolvedValueOnce({
+      family_id: "fam-1", family_name: "The Sharmas", question: "Hello",
+      reply: "Hello back", found_in_family_data: true, source_message_ids: [], sources: [],
+    });
+    renderAssistant();
+    const input = await screen.findByLabelText(/Ask a question about your family/i);
+    fireEvent.change(input, { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText("Hello back")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /New Chat/i }));
+    await waitFor(() => expect(screen.queryByText("Hello back")).not.toBeInTheDocument());
+    expect(startNewSessionMock).toHaveBeenCalledWith("fam-1");
+    fireEvent.click(screen.getAllByRole("button", { name: "Open voice assistant" })[0]);
+    expect(screen.getByRole("region", { name: "Voice assistant stage" })).toBeInTheDocument();
+    expect(askFamilyAssistantMock).toHaveBeenCalledTimes(1);
   });
 
   it("renders title, populates suggested question, shows loading, answer, and source references", async () => {

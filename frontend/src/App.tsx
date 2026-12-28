@@ -28,7 +28,6 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { CircleArtwork } from "./components/CircleArtwork";
-import { FloatingCompanion } from "./components/FloatingCompanion";
 import { useAuth } from "./context/AuthContext";
 import {
   CURRENT_DEMO_USER_ID,
@@ -36,25 +35,31 @@ import {
   DEMO_MEMBERS,
   getMemberById,
 } from "./data/demoFamily";
-import { CatchUpPage } from "./features/catchup/CatchUpPage";
-import { ChatPage } from "./features/chat/ChatPage";
+
 import { checkDemoAccess, getMyProfile, listFamilies, listFamilyMembers, listMyConversations } from "./lib/api";
 import type { Family, Profile } from "./lib/api";
-import { CreateFamilyPage } from "./pages/CreateFamilyPage";
+
 import { DashboardPage } from "./pages/DashboardPage";
-import { FamilyMembersPage } from "./pages/FamilyMembersPage";
-import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
+
 import { HomePage } from "./pages/HomePage";
-import { JoinFamilyPage } from "./pages/JoinFamilyPage";
-import { LoginPage } from "./pages/LoginPage";
-import { ProfilePage } from "./pages/ProfilePage";
-import { RealCatchUpPage } from "./pages/RealCatchUpPage";
-import { RealChatPage } from "./pages/RealChatPage";
-import { RegisterPage } from "./pages/RegisterPage";
-import { ResetPasswordPage } from "./pages/ResetPasswordPage";
-import { TasksPage } from "./pages/TasksPage";
+
 import { useChatStore } from "./store/chatStore";
 import { useUiStore } from "./uiStore";
+
+const CreateFamilyPage = lazy(() => import("./pages/CreateFamilyPage").then(m => ({ default: m.CreateFamilyPage })));
+const FloatingCompanion = lazy(() => import("./components/FloatingCompanion").then(m => ({ default: m.FloatingCompanion })));
+const FamilyMembersPage = lazy(() => import("./pages/FamilyMembersPage").then(m => ({ default: m.FamilyMembersPage })));
+const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage").then(m => ({ default: m.ForgotPasswordPage })));
+const JoinFamilyPage = lazy(() => import("./pages/JoinFamilyPage").then(m => ({ default: m.JoinFamilyPage })));
+const LoginPage = lazy(() => import("./pages/LoginPage").then(m => ({ default: m.LoginPage })));
+const ProfilePage = lazy(() => import("./pages/ProfilePage").then(m => ({ default: m.ProfilePage })));
+const RealCatchUpPage = lazy(() => import("./pages/RealCatchUpPage").then(m => ({ default: m.RealCatchUpPage })));
+const RealChatPage = lazy(() => import("./pages/RealChatPage").then(m => ({ default: m.RealChatPage })));
+const RegisterPage = lazy(() => import("./pages/RegisterPage").then(m => ({ default: m.RegisterPage })));
+const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage").then(m => ({ default: m.ResetPasswordPage })));
+const TasksPage = lazy(() => import("./pages/TasksPage").then(m => ({ default: m.TasksPage })));
+const CatchUpPage = lazy(() => import("./features/catchup/CatchUpPage").then(m => ({ default: m.CatchUpPage })));
+const ChatPage = lazy(() => import("./features/chat/ChatPage").then(m => ({ default: m.ChatPage })));
 
 const ActivitiesPage = lazy(() => import("./pages/ActivitiesPage").then(m => ({ default: m.ActivitiesPage })));
 const FamilyAssistantPage = lazy(() => import("./pages/FamilyAssistantPage").then(m => ({ default: m.FamilyAssistantPage })));
@@ -146,13 +151,13 @@ function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
-      <Route path="/register" element={user ? <Navigate to="/" replace /> : <RegisterPage />} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/login" element={user ? <Navigate to="/" replace /> : <ExperiencePage><LoginPage /></ExperiencePage>} />
+      <Route path="/register" element={user ? <Navigate to="/" replace /> : <ExperiencePage><RegisterPage /></ExperiencePage>} />
+      <Route path="/forgot-password" element={<ExperiencePage><ForgotPasswordPage /></ExperiencePage>} />
+      <Route path="/reset-password" element={<ExperiencePage><ResetPasswordPage /></ExperiencePage>} />
       <Route
         path="/join"
-        element={user ? <AuthenticatedShell><JoinFamilyPage /></AuthenticatedShell> : <JoinFamilyPage />}
+        element={user ? <AuthenticatedShell><ExperiencePage><JoinFamilyPage /></ExperiencePage></AuthenticatedShell> : <ExperiencePage><JoinFamilyPage /></ExperiencePage>}
       />
 
       {/* Designated Demo Explorer (backend-verified demo accounts only) */}
@@ -163,8 +168,8 @@ function App() {
             <DemoShell>
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
-                <Route path="/chat" element={<ChatPage />} />
-                <Route path="/catch-up" element={<CatchUpPage />} />
+                <Route path="/chat" element={<ExperiencePage><ChatPage /></ExperiencePage>} />
+                <Route path="/catch-up" element={<ExperiencePage><CatchUpPage /></ExperiencePage>} />
                 <Route path="*" element={<DemoFuturePage />} />
               </Routes>
             </DemoShell>
@@ -180,16 +185,16 @@ function App() {
             <AuthenticatedShell>
               <Routes>
                 <Route path="/" element={<RealDashboard />} />
-                <Route path="/chat" element={<RealChatPage />} />
-                <Route path="/catch-up" element={<RealCatchUpPage />} />
+                <Route path="/chat" element={<ExperiencePage><RealChatPage /></ExperiencePage>} />
+                <Route path="/catch-up" element={<ExperiencePage><RealCatchUpPage /></ExperiencePage>} />
                 <Route path="/assistant" element={<ExperiencePage><FamilyAssistantPage /></ExperiencePage>} />
                 <Route path="/activities" element={<ExperiencePage><ActivitiesPage /></ExperiencePage>} />
                 <Route path="/games" element={<ExperiencePage><GamesPage /></ExperiencePage>} />
                 <Route path="/games/:sessionId" element={<ExperiencePage><GamesPage /></ExperiencePage>} />
-                <Route path="/tasks" element={<TasksPage />} />
-                <Route path="/members" element={<FamilyMembersPage />} />
-                <Route path="/families/new" element={<CreateFamilyPage />} />
-                <Route path="/profile" element={<ProfilePage />} />
+                <Route path="/tasks" element={<ExperiencePage><TasksPage /></ExperiencePage>} />
+                <Route path="/members" element={<ExperiencePage><FamilyMembersPage /></ExperiencePage>} />
+                <Route path="/families/new" element={<ExperiencePage><CreateFamilyPage /></ExperiencePage>} />
+                <Route path="/profile" element={<ExperiencePage><ProfilePage /></ExperiencePage>} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </AuthenticatedShell>
@@ -517,7 +522,7 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
           </div>
         )}
       </main>
-      <FloatingCompanion />
+      <Suspense fallback={null}><FloatingCompanion /></Suspense>
     </div>
   );
 }

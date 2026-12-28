@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, SlidersHorizontal, X } from "lucide-react";
@@ -22,6 +22,36 @@ export function AssistantPreferencesDrawer({
   familyName,
   onClose,
 }: AssistantPreferencesDrawerProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const dialog = dialogRef.current;
+    dialog?.querySelector<HTMLButtonElement>("button")?.focus();
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") closeRef.current();
+      if (event.key !== "Tab" || !dialog) return;
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]',
+      ));
+      if (event.shiftKey && document.activeElement === items[0]) {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
+      } else if (!event.shiftKey && document.activeElement === items[items.length - 1]) {
+        event.preventDefault();
+        items[0]?.focus();
+      }
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.body.style.overflow = overflow;
+      previous?.focus();
+    };
+  }, []);
   const queryClient = useQueryClient();
   const prefsQuery = useQuery({
     queryKey: ["assistant-preferences", familyId],
@@ -97,7 +127,7 @@ export function AssistantPreferencesDrawer({
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Experience preferences">
-      <div className="panel modal-card" style={{ width: "min(540px, 100%)", maxHeight: "88vh", overflowY: "auto" }}>
+      <div ref={dialogRef} className="panel modal-card" style={{ width: "min(540px, 100%)", maxHeight: "88dvh", overflowY: "auto" }}>
         <div className="panel-heading">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <SlidersHorizontal size={16} aria-hidden="true" />

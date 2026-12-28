@@ -6,6 +6,7 @@ import { AuthProvider } from "./context/AuthContext";
 import App from "./App";
 import "./index.css";
 import "./theme.css";
+import "./premium.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {

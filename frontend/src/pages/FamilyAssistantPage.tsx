@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
+import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { CompanionOrb } from "../components/CompanionOrb";
 import type { CompanionState } from "../components/CompanionOrb";
@@ -212,6 +213,7 @@ export function FamilyAssistantPage() {
   const [questionInput, setQuestionInput] = useState("");
   const [messageInstruction, setMessageInstruction] = useState<string | null>(null);
   const [turnsByFamily, setTurnsByFamily] = useState<Record<string, AssistantTurn[]>>({});
+  const hiddenHistoryIds = useRef<Record<string, Set<string>>>({});
 
   useEffect(() => {
     if (!selectedFamily || !assistantHistoryQuery.data) return;
@@ -219,7 +221,7 @@ export function FamilyAssistantPage() {
       assistantHistoryQuery.data,
       selectedFamily.id,
       selectedFamily.name,
-    );
+    ).filter((turn) => !hiddenHistoryIds.current[selectedFamily.id]?.has(turn.id));
     if (hydrated.length === 0) return;
     setTurnsByFamily((prev) => {
       const existing = prev[selectedFamily.id] ?? [];
@@ -237,6 +239,32 @@ export function FamilyAssistantPage() {
   const location = useLocation();
   const [showStories, setShowStories] = useState(Boolean((location.state as { openStories?: boolean } | null)?.openStories));
   const [dismissedProactiveKey, setDismissedProactiveKey] = useState<string | null>(null);
+  const [newChatError, setNewChatError] = useState<string | null>(null);
+  const [startingChat, setStartingChat] = useState(false);
+
+  async function startNewChat() {
+    if (!selectedFamily || startingChat || askMutation.isPending) return;
+    setStartingChat(true);
+    setNewChatError(null);
+    const family = selectedFamily;
+    try {
+      await startNewAssistantSession(family.id);
+      const previous = hydrateTurnsFromMessages(assistantHistoryQuery.data ?? [], family.id, family.name);
+      hiddenHistoryIds.current[family.id] = new Set([
+        ...(hiddenHistoryIds.current[family.id] ?? []),
+        ...previous.map((turn) => turn.id),
+      ]);
+      setTurnsByFamily((prev) => ({ ...prev, [family.id]: [] }));
+      setQuestionInput("");
+      setPendingQuestion(null);
+      setVoiceMode(false);
+      window.setTimeout(() => composerRef.current?.focus(), 0);
+    } catch (error) {
+      setNewChatError(error instanceof Error ? error.message : "Could not start a new chat. Please try again.");
+    } finally {
+      setStartingChat(false);
+    }
+  }
 
   useEffect(() => {
     if (selectedFamily && selectedFamily.id !== activeFamilyId) {
@@ -508,6 +536,7 @@ export function FamilyAssistantPage() {
 
   const threadRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLInputElement>(null);
+  const voiceDockRef = useRef<HTMLDivElement>(null);
   const selectedFamilyId = selectedFamily?.id;
   const turnCount = selectedFamilyId ? (turnsByFamily[selectedFamilyId]?.length ?? 0) : 0;
   useEffect(() => {
@@ -593,6 +622,7 @@ export function FamilyAssistantPage() {
             <select
               aria-label="Select family"
               value={selectedFamily.id}
+              disabled={askMutation.isPending || startingChat}
               onChange={(e) => {
                 setActiveFamilyId(e.target.value);
                 setMessageInstruction(null);
@@ -620,23 +650,16 @@ export function FamilyAssistantPage() {
           <button
             type="button"
             className="nexa-glass-btn"
-            onClick={async () => {
-              try {
-                await startNewAssistantSession(selectedFamily.id);
-              } catch {
-                // ignore if migration 013 not yet applied
-              }
-              setPendingQuestion(null);
-              setVoiceMode(false);
-              composerRef.current?.focus();
-            }}
+            aria-label="New Chat"
+            disabled={startingChat || askMutation.isPending}
+            onClick={() => void startNewChat()}
           >
-            <RefreshCw size={13} aria-hidden="true" /> <span>New Chat</span>
+            <RefreshCw size={13} aria-hidden="true" /> <span>{startingChat ? "Starting..." : "New Chat"}</span>
           </button>
-          <button type="button" className="nexa-glass-btn" onClick={() => setShowStories(true)}>
+          <button type="button" className="nexa-glass-btn" aria-label="Stories" onClick={() => setShowStories(true)}>
             <BookOpen size={13} aria-hidden="true" /> <span>Stories</span>
           </button>
-          <button type="button" className="nexa-glass-btn" onClick={() => setShowPrefs(true)}>
+          <button type="button" className="nexa-glass-btn" aria-label="Preferences" onClick={() => setShowPrefs(true)}>
             <SlidersHorizontal size={13} aria-hidden="true" /> <span>Preferences</span>
           </button>
           <button
@@ -651,8 +674,17 @@ export function FamilyAssistantPage() {
       </header>
 
       {messageInstruction !== null && (
-        <FamilyMessageComposer key={selectedFamily.id} familyId={selectedFamily.id} members={membersQuery.data ?? []} userId={user?.id} initialInstruction={messageInstruction} onClose={() => setMessageInstruction(null)} />
+        <FamilyMessageComposer
+          key={selectedFamily.id}
+          familyId={selectedFamily.id}
+          members={membersQuery.data ?? []}
+          userId={user?.id}
+          initialInstruction={messageInstruction}
+          onClose={() => setMessageInstruction(null)}
+        />
       )}
+
+      {newChatError && <div className="status-banner status-error" role="alert">{newChatError}</div>}
 
       {(() => {
         const activeConvSummary = (proactiveConvsQuery.data ?? []).find(
@@ -738,12 +770,11 @@ export function FamilyAssistantPage() {
           <CompanionOrb
             state={companionState}
             size="lg"
-            label="Ask the companion for a bonding activity"
+            label={voiceStatus === "recording" ? "Stop recording" : "Start voice recording"}
             onClick={() => {
-              if (!askMutation.isPending) {
-                sendQuestion("Suggest something fun for our group.");
-                setVoiceMode(false);
-              }
+              voiceDockRef.current?.querySelector<HTMLButtonElement>(
+                voiceStatus === "recording" ? 'button[aria-label="Stop recording"]' : 'button[aria-label="Speak message"]',
+              )?.click();
             }}
           />
 
@@ -753,14 +784,14 @@ export function FamilyAssistantPage() {
               : "I can just speak and get help instantly, it feels like having a personal companion ready anytime."}
           </p>
 
-          <div className="nexa-voice-dock">
+          <div className="nexa-voice-dock" ref={voiceDockRef}>
             <button
               type="button"
               className="nexa-circle-btn nexa-circle-lg"
               aria-label="Switch to text chat"
               onClick={() => {
                 setVoiceMode(false);
-                composerRef.current?.focus();
+                window.setTimeout(() => composerRef.current?.focus(), 0);
               }}
             >
               <Pencil size={18} />
@@ -793,12 +824,8 @@ export function FamilyAssistantPage() {
                 <CompanionOrb
                   state={companionState}
                   size="md"
-                  label="Ask the companion for a bonding activity"
-                  onClick={() => {
-                    if (!askMutation.isPending) {
-                      sendQuestion("Suggest something fun for our group.");
-                    }
-                  }}
+                  label="Open voice assistant"
+                  onClick={() => setVoiceMode(true)}
                 />
                 <h2>Welcome, {firstName} 👋</h2>
                 <p>How May I Assist You Today?</p>
@@ -1461,7 +1488,7 @@ export function FamilyAssistantPage() {
           <button
             type="button"
             className="nexa-circle-btn"
-            aria-label="Toggle voice assistant"
+            aria-label="Open voice assistant"
             onClick={() => setVoiceMode(true)}
           >
             <Plus size={16} />
@@ -1494,20 +1521,22 @@ export function FamilyAssistantPage() {
       </section>
       )}
 
-      {showPrefs && (
+      {showPrefs && createPortal(
         <AssistantPreferencesDrawer
           familyId={selectedFamily.id}
           familyName={selectedFamily.name}
           onClose={() => setShowPrefs(false)}
-        />
+        />,
+        document.body,
       )}
 
-      {showStories && (
+      {showStories && createPortal(
         <StoryLibraryPanel
           familyId={selectedFamily.id}
           familyName={selectedFamily.name}
           onClose={() => setShowStories(false)}
-        />
+        />,
+        document.body,
       )}
     </div>
   );
