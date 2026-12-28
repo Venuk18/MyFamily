@@ -57,12 +57,12 @@ export function LoginPage() {
 
         <form className="auth-form" onSubmit={handleSubmit}>
           <label className="field">
-            <span>Email address</span>
+            <span>Username or existing email</span>
             <input
-              type="email"
+              type="text"
               required
-              autoComplete="email"
-              placeholder="you@example.com"
+              autoComplete="username"
+              placeholder="Your username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               disabled={submitting}
@@ -90,7 +90,7 @@ export function LoginPage() {
 
         <div className="auth-links-row">
           <Link className="text-link" to="/forgot-password">
-            Forgot password?
+            Reset password for an email account
           </Link>
         </div>
 

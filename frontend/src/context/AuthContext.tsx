@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { useQueryClient } from "@tanstack/react-query";
 import { isSupabaseConfigured, supabase, supabaseConfigError } from "../lib/supabase";
+import { registerUsername } from "../lib/api";
 
 type SignUpResult = {
   needsEmailConfirmation: boolean;
@@ -14,8 +15,8 @@ type AuthContextValue = {
   loading: boolean;
   isConfigured: boolean;
   configError: string | null;
-  signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, fullName: string, username: string) => Promise<SignUpResult>;
+  signIn: (identifier: string, password: string) => Promise<void>;
+  signUp: (password: string, fullName: string, username: string) => Promise<SignUpResult>;
   requestPasswordReset: (email: string) => Promise<void>;
   updatePassword: (newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -56,16 +57,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [queryClient]);
 
-  async function signIn(email: string, password: string): Promise<void> {
+  async function signIn(identifier: string, password: string): Promise<void> {
     if (!supabase) {
       throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.");
     }
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    const cleaned = identifier.trim().toLowerCase();
+    const email = cleaned.includes("@") ? cleaned : `${cleaned}@myfamily.invalid`;
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw new Error(error.message);
   }
 
   async function signUp(
-    email: string,
     password: string,
     fullName: string,
     username: string,
@@ -73,20 +75,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!supabase) {
       throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.");
     }
-    const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-      options: {
-        data: {
-          full_name: fullName.trim(),
-          username: username.trim().toLowerCase(),
-        },
-      },
-    });
-    if (error) throw new Error(error.message);
-    return {
-      needsEmailConfirmation: !data.session,
-    };
+    await registerUsername(username.trim().toLowerCase(), fullName.trim(), password);
+    try {
+      await signIn(username, password);
+    } catch {
+      throw new Error("Your account was created. Please sign in with your username and password.");
+    }
+    return { needsEmailConfirmation: false };
   }
 
   async function requestPasswordReset(email: string): Promise<void> {

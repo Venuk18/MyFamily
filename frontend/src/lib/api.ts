@@ -139,6 +139,13 @@ export function checkUsernameAvailable(username: string): Promise<{ username: st
   );
 }
 
+export function registerUsername(username: string, fullName: string, password: string): Promise<{ username: string }> {
+  return apiFetch("/api/auth/register-username", {
+    method: "POST",
+    body: JSON.stringify({ username, full_name: fullName, password }),
+  }, false);
+}
+
 export function getMyProfile(): Promise<Profile> {
   return apiFetch<Profile>("/api/profiles/me");
 }
@@ -534,6 +541,17 @@ export function askFamilyAssistant(
       timezone: options?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       proposal_id: options?.proposalId ?? null,
     }),
+  });
+}
+
+export function draftFamilyMessage(familyId: string, instruction: string): Promise<{
+  recipient_id: string | null;
+  content: string;
+  clarification: string | null;
+}> {
+  return apiFetch("/api/v1/assistant/family-message/draft", {
+    method: "POST",
+    body: JSON.stringify({ family_id: familyId, instruction }),
   });
 }
 

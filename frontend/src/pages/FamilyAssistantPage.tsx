@@ -30,6 +30,7 @@ import type { CompanionState } from "../components/CompanionOrb";
 import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
 import { useAuth } from "../context/AuthContext";
 import { AssistantPreferencesDrawer } from "../features/assistant/AssistantPreferencesDrawer";
+import { FamilyMessageComposer } from "../features/assistant/FamilyMessageComposer";
 import { StoryLibraryPanel } from "../features/assistant/StoryLibraryPanel";
 import {
   askFamilyAssistant,
@@ -209,6 +210,7 @@ export function FamilyAssistantPage() {
   });
 
   const [questionInput, setQuestionInput] = useState("");
+  const [messageInstruction, setMessageInstruction] = useState<string | null>(null);
   const [turnsByFamily, setTurnsByFamily] = useState<Record<string, AssistantTurn[]>>({});
 
   useEffect(() => {
@@ -299,6 +301,12 @@ export function FamilyAssistantPage() {
   function sendQuestion(question: string, proposalId?: string | null) {
     const trimmed = question.trim();
     if (!selectedFamily || !trimmed || askMutation.isPending) return;
+    if (!proposalId && /^(?:please\s+)?(?:send|write|draft)\s+(?:a\s+)?(?:direct\s+)?message\s+to\b/i.test(trimmed)) {
+      setMessageInstruction(trimmed);
+      setQuestionInput("");
+      setVoiceMode(false);
+      return;
+    }
     setPendingQuestion(trimmed);
     askMutation.mutate({
       familyId: selectedFamily.id,
@@ -587,6 +595,7 @@ export function FamilyAssistantPage() {
               value={selectedFamily.id}
               onChange={(e) => {
                 setActiveFamilyId(e.target.value);
+                setMessageInstruction(null);
                 setPendingQuestion(null);
                 setDismissedProactiveKey(null);
               }}
@@ -605,6 +614,9 @@ export function FamilyAssistantPage() {
         </h1>
 
         <div className="nexa-topbar-actions">
+          <button type="button" className="nexa-glass-btn" onClick={() => { setMessageInstruction(""); setVoiceMode(false); }}>
+            <Send size={13} aria-hidden="true" /> <span>Message family</span>
+          </button>
           <button
             type="button"
             className="nexa-glass-btn"
@@ -637,6 +649,10 @@ export function FamilyAssistantPage() {
           </button>
         </div>
       </header>
+
+      {messageInstruction !== null && (
+        <FamilyMessageComposer key={selectedFamily.id} familyId={selectedFamily.id} members={membersQuery.data ?? []} userId={user?.id} initialInstruction={messageInstruction} onClose={() => setMessageInstruction(null)} />
+      )}
 
       {(() => {
         const activeConvSummary = (proactiveConvsQuery.data ?? []).find(

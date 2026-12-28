@@ -1,0 +1,28 @@
+.family-message-composer {
+  display: grid;
+  gap: 12px;
+  max-width: 680px;
+  margin: 16px auto;
+  padding: 20px;
+  border: 1px solid var(--border, #a0a9ba);
+  border-radius: 18px;
+  background: var(--surface, #202638);
+  color: #f7f8fc;
+  font-size: 1.05rem;
+}
+.family-message-composer h2,
+.family-message-composer p { margin: 0; }
+.family-message-composer label { display: grid; gap: 6px; font-weight: 600; }
+.family-message-composer textarea,
+.family-message-composer select {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #9da9be;
+  border-radius: 10px;
+  background: #fff;
+  color: #162033;
+  font: inherit;
+}
+.family-message-composer textarea { min-height: 80px; resize: vertical; }
+.family-message-composer button { min-height: 44px; }
+.family-message-composer :focus-visible { outline: 3px solid #8ebaff; outline-offset: 2px; }

@@ -15,6 +15,8 @@ from app.schemas_catchup import (
     AssistantDirectReplyResponse,
     AssistantExecuteRequest,
     AssistantExecuteResponse,
+    FamilyMessageDraftRequest,
+    FamilyMessageDraftResponse,
     ExperiencePreferencesResponse,
     ExperiencePreferencesUpdateRequest,
     ProactiveFeedbackRequest,
@@ -25,7 +27,9 @@ from app.schemas_catchup import (
     StoryContributeRequest,
     StoryResponse,
 )
-from app.services.assistant.agent_orchestrator import orchestrate_assistant_turn
+from app.services.assistant.agent_orchestrator import _map_sarvam_http_error, orchestrate_assistant_turn
+from app.services.assistant.family_message_draft import draft_family_message
+from app.services.sarvam import SarvamAPIError, SarvamConfigError, SarvamRateLimitError, SarvamTimeoutError, SarvamMalformedResponseError
 from app.services.assistant.experience_executor import execute_stored_proposal
 from app.services.assistant.preference_service import (
     get_member_preferences,
@@ -99,6 +103,23 @@ async def assistant_chat(
         response=result,
     )
     return result
+
+
+@router.post("/family-message/draft", response_model=FamilyMessageDraftResponse)
+async def post_family_message_draft(
+    payload: FamilyMessageDraftRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> FamilyMessageDraftResponse:
+    """Prepare a private message for review. This endpoint never sends it."""
+    _enforce_assistant_rate_limit(current_user.id)
+    try:
+        return await draft_family_message(
+            supabase, family_id=payload.family_id, user_id=current_user.id,
+            instruction=payload.instruction,
+        )
+    except (SarvamAPIError, SarvamConfigError, SarvamRateLimitError, SarvamTimeoutError, SarvamMalformedResponseError) as exc:
+        raise _map_sarvam_http_error(exc) from exc
 
 
 @router.post("/execute", response_model=AssistantExecuteResponse)

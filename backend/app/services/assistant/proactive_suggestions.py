@@ -277,7 +277,7 @@ def evaluate_proactive_suggestion(
                     priority=80,
                     experience_type="game",
                     title=f"Reconnect with {fam_name}",
-                    message=f"Hey! {fam_name} has been quiet lately. Want me to organize a quick 5-minute game to spark some laughs?",
+                    message=f"How about a 5-minute family memory round? Each person shares a favorite childhood moment and guesses whose memory comes next. Want me to set up a game for {fam_name}?",
                     rationale=f"No recent messages in {fam_name} for 3+ days.",
                     suggested_prompt="Create a quick 5-minute icebreaker game for us.",
                 )
@@ -311,7 +311,7 @@ def evaluate_proactive_suggestion(
                     priority=75,
                     experience_type="activity",
                     title=f"Turn recent {fam_name} chat into a plan",
-                    message=f"Everyone in {fam_name} has been chatting! Want me to turn your latest ideas into an activity or game?",
+                    message=f"Your family has been chatting in {fam_name}. Pick one idea from the conversation and let everyone share a suggestion. Want me to help turn it into an activity?",
                     rationale="Recent group conversation detected with no scheduled activity or game yet.",
                     suggested_prompt="Suggest an activity based on our recent chats.",
                 )

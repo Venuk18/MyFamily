@@ -218,6 +218,17 @@ class AssistantChatRequest(BaseModel):
     proposal_id: str | None = Field(default=None, max_length=120)
 
 
+class FamilyMessageDraftRequest(BaseModel):
+    family_id: str = Field(min_length=1, max_length=120)
+    instruction: str = Field(min_length=2, max_length=1000)
+
+
+class FamilyMessageDraftResponse(BaseModel):
+    recipient_id: str | None = None
+    content: str = Field(default="", max_length=4000)
+    clarification: str | None = None
+
+
 class ExperiencePreferencesResponse(BaseModel):
     user_id: str
     family_id: str

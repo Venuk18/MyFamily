@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.routes import activities, assistant, catchup, conversations, dev, families, games, invitations, profiles, tasks, voice
+from app.routes import activities, assistant, catchup, conversations, dev, families, games, invitations, profiles, tasks, voice, username_auth
 from app.services.assistant.proactive_scheduler import run_proactive_scheduler_cycle
 from app.supabase_client import get_supabase_admin
 
@@ -89,6 +89,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 
 app.include_router(profiles.router)
+app.include_router(username_auth.router)
 app.include_router(families.router)
 app.include_router(invitations.router)
 app.include_router(conversations.router)

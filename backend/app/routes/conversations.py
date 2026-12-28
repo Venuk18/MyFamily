@@ -201,6 +201,17 @@ async def create_conversation(
                 detail="You cannot start a direct chat with yourself. Select another MyFamily user.",
             )
         other_id = [uid for uid in unique_participants if uid != current_user.id][0]
+        if payload.family_id:
+            membership = (
+                supabase.table("family_members").select("user_id")
+                .eq("family_id", payload.family_id)
+                .in_("user_id", [current_user.id, other_id]).execute().data or []
+            )
+            if {row["user_id"] for row in membership} != {current_user.id, other_id}:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Both people must belong to this family.",
+                )
         peer_check = (
             supabase.table("profiles")
             .select("id")

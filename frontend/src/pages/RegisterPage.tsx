@@ -15,16 +15,13 @@ export function RegisterPage() {
 
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    setSuccessMessage(null);
 
     const normalizedUsername = username.trim().toLowerCase();
     if (!USERNAME_REGEX.test(normalizedUsername)) {
@@ -35,8 +32,8 @@ export function RegisterPage() {
       setError("Please enter your display name.");
       return;
     }
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
       return;
     }
 
@@ -49,14 +46,8 @@ export function RegisterPage() {
         return;
       }
 
-      const result = await signUp(email, password, fullName, normalizedUsername);
-      if (result.needsEmailConfirmation) {
-        setSuccessMessage(
-          "Account created! Please check your email to confirm your address, then sign in.",
-        );
-      } else {
-        navigate(redirectTo, { replace: true });
-      }
+      await signUp(password, fullName, normalizedUsername);
+      navigate(redirectTo, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to create account.");
     } finally {
@@ -90,12 +81,6 @@ export function RegisterPage() {
           </div>
         )}
 
-        {successMessage && (
-          <div className="status-banner status-success" role="status">
-            {successMessage}
-          </div>
-        )}
-
         <form className="auth-form" onSubmit={handleSubmit}>
           <label className="field">
             <span>Username</span>
@@ -124,26 +109,13 @@ export function RegisterPage() {
           </label>
 
           <label className="field">
-            <span>Email address</span>
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={submitting}
-            />
-          </label>
-
-          <label className="field">
             <span>Password</span>
             <input
               type="password"
               required
-              minLength={6}
+              minLength={8}
               autoComplete="new-password"
-              placeholder="At least 6 characters"
+              placeholder="At least 8 characters"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               disabled={submitting}
