@@ -14,7 +14,7 @@ ActivityCategory = Literal[
     "general",
 ]
 ActivityStatus = Literal["proposed", "confirmed", "cancelled", "completed"]
-RsvpStatus = Literal["pending", "accepted", "declined"]
+RsvpStatus = Literal["pending", "accepted", "maybe", "declined"]
 ParticipationPolicy = Literal["open", "invite_only"]
 
 
@@ -132,7 +132,7 @@ class InviteParticipantsRequest(BaseModel):
 
 
 class RsvpUpdateRequest(BaseModel):
-    rsvp_status: Literal["accepted", "declined"]
+    rsvp_status: Literal["accepted", "maybe", "declined"]
 
 
 class ActivityContributionCreateRequest(BaseModel):

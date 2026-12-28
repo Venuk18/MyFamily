@@ -255,6 +255,14 @@ export type ConversationParticipant = {
   last_read_message_id?: string | null;
 };
 
+export type MessageReplyPreview = {
+  id: string;
+  sender_id: string;
+  sender_name: string;
+  content: string;
+  attachment_type?: "image" | "file" | "voice" | null;
+};
+
 export type MessageRecord = {
   id: string;
   conversation_id: string;
@@ -263,6 +271,9 @@ export type MessageRecord = {
   attachment_url?: string | null;
   attachment_type?: "image" | "file" | "voice" | null;
   attachment_name?: string | null;
+  reply_to_message_id?: string | null;
+  reply_to?: MessageReplyPreview | null;
+  reactions?: Record<string, string[]>;
   created_at: string;
   sender?: {
     id: string;
@@ -271,6 +282,20 @@ export type MessageRecord = {
     avatar_url?: string | null;
   };
 };
+
+export type ContactRecord = {
+  id: string;
+  username?: string | null;
+  full_name: string;
+  avatar_url?: string | null;
+  groups: { id: string; name: string; kind: "family" | "friends" }[];
+  last_chatted_at?: string | null;
+};
+
+export function listMyContacts(q = ""): Promise<ContactRecord[]> {
+  const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : "";
+  return apiFetch<ContactRecord[]>(`/api/profiles/contacts${qs}`);
+}
 
 export type ConversationRecord = {
   id: string;
@@ -310,9 +335,14 @@ export function createConversation(payload: {
   });
 }
 
-export function listConversationMessages(conversationId: string, limit = 80): Promise<MessageRecord[]> {
+export function listConversationMessages(
+  conversationId: string,
+  limit = 60,
+  before?: string | null,
+): Promise<MessageRecord[]> {
+  const beforeParam = before ? `&before=${encodeURIComponent(before)}` : "";
   return apiFetch<MessageRecord[]>(
-    `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages?limit=${limit}`,
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages?limit=${limit}${beforeParam}`,
   );
 }
 
@@ -323,12 +353,27 @@ export function sendConversationMessage(
     attachment_url?: string | null;
     attachment_type?: "image" | "file" | "voice" | null;
     attachment_name?: string | null;
+    reply_to_message_id?: string | null;
   },
 ): Promise<MessageRecord> {
   return apiFetch<MessageRecord>(`/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function toggleMessageReaction(
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+): Promise<{ message_id: string; reactions: Record<string, string[]> }> {
+  return apiFetch<{ message_id: string; reactions: Record<string, string[]> }>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+    {
+      method: "POST",
+      body: JSON.stringify({ emoji }),
+    },
+  );
 }
 
 export function markConversationRead(conversationId: string, lastReadMessageId?: string): Promise<void> {
@@ -498,6 +543,13 @@ export type AssistantHistoryTurn = {
   reply: string;
 };
 
+export type AudienceOption = {
+  id: string;
+  name: string;
+  kind: "family" | "friends";
+  member_count: number;
+};
+
 export type AssistantChatResult = {
   family_id: string;
   family_name: string;
@@ -519,6 +571,8 @@ export type AssistantChatResult = {
   intent_confidence?: number | null;
   clarification_required?: boolean;
   clarification_question?: string | null;
+  audience_selection_required?: boolean;
+  audience_options?: AudienceOption[];
   experience_type?: string | null;
   available_actions?: string[];
   execution_status?: string | null;
@@ -528,14 +582,14 @@ export type AssistantChatResult = {
 };
 
 export function askFamilyAssistant(
-  familyId: string,
+  familyId: string | null | undefined,
   question: string,
   options?: { history?: AssistantHistoryTurn[]; timezone?: string; proposalId?: string | null },
 ): Promise<AssistantChatResult> {
   return apiFetch<AssistantChatResult>("/api/v1/assistant/chat", {
     method: "POST",
     body: JSON.stringify({
-      family_id: familyId,
+      family_id: familyId ?? null,
       question,
       history: options?.history ?? [],
       timezone: options?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -567,7 +621,7 @@ export type ActivityCategory =
   | "general";
 
 export type ActivityStatus = "proposed" | "confirmed" | "cancelled" | "completed";
-export type RsvpStatus = "pending" | "accepted" | "declined";
+export type RsvpStatus = "pending" | "accepted" | "maybe" | "declined";
 
 export type ActivityParticipant = {
   user_id: string;
@@ -687,7 +741,7 @@ export function inviteActivityParticipants(
 
 export function respondToActivityInvitation(
   activityId: string,
-  rsvpStatus: "accepted" | "declined",
+  rsvpStatus: "accepted" | "maybe" | "declined",
 ): Promise<ActivityRecord> {
   return apiFetch<ActivityRecord>(
     `/api/v1/activities/${encodeURIComponent(activityId)}/participants/me`,
@@ -1169,6 +1223,12 @@ export function advanceGameRound(sessionId: string): Promise<GameSessionDetail> 
 
 export function cancelGameSession(sessionId: string): Promise<GameSessionDetail> {
   return apiFetch<GameSessionDetail>(`/api/v1/games/${encodeURIComponent(sessionId)}/cancel`, {
+    method: "POST",
+  });
+}
+
+export function rematchGameSession(sessionId: string): Promise<GameSessionDetail> {
+  return apiFetch<GameSessionDetail>(`/api/v1/games/${encodeURIComponent(sessionId)}/rematch`, {
     method: "POST",
   });
 }

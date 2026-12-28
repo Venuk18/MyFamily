@@ -434,33 +434,42 @@ async def respond_to_activity_invitation(
         .execute()
     )
     now_iso = datetime.now(timezone.utc).isoformat()
-    if existing.data:
-        (
-            supabase.table("family_activity_participants")
-            .update({"rsvp_status": payload.rsvp_status, "responded_at": now_iso})
-            .eq("activity_id", activity_id)
-            .eq("user_id", current_user.id)
-            .execute()
-        )
-    else:
-        policy = activity.get("participation_policy") or "open"
-        if policy == "invite_only":
+    try:
+        if existing.data:
+            (
+                supabase.table("family_activity_participants")
+                .update({"rsvp_status": payload.rsvp_status, "responded_at": now_iso})
+                .eq("activity_id", activity_id)
+                .eq("user_id", current_user.id)
+                .execute()
+            )
+        else:
+            policy = activity.get("participation_policy") or "open"
+            if policy == "invite_only":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This activity is invitation-only. Ask the creator or an admin to invite you.",
+                )
+            (
+                supabase.table("family_activity_participants")
+                .insert(
+                    {
+                        "activity_id": activity_id,
+                        "user_id": current_user.id,
+                        "rsvp_status": payload.rsvp_status,
+                        "responded_at": now_iso,
+                    }
+                )
+                .execute()
+            )
+    except APIError as exc:
+        msg = str(exc)
+        if payload.rsvp_status == "maybe" and ("23514" in msg or "rsvp_status" in msg):
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This activity is invitation-only. Ask the creator or an admin to invite you.",
-            )
-        (
-            supabase.table("family_activity_participants")
-            .insert(
-                {
-                    "activity_id": activity_id,
-                    "user_id": current_user.id,
-                    "rsvp_status": payload.rsvp_status,
-                    "responded_at": now_iso,
-                }
-            )
-            .execute()
-        )
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Please run migration 015_message_replies_reactions_and_activity_maybe.sql to enable 'Maybe' RSVPs.",
+            ) from exc
+        _handle_activity_db_error(exc)
     return _hydrate_activities(supabase, [activity])[0]
 
 
@@ -493,12 +502,12 @@ async def list_activity_contributions(
     if user_ids:
         prof_res = (
             supabase.table("profiles")
-            .select("id, display_name, username")
+            .select("id, full_name, username")
             .in_("id", user_ids)
             .execute()
         )
         for p in prof_res.data or []:
-            profiles_map[p["id"]] = p.get("display_name") or p.get("username") or "Member"
+            profiles_map[p["id"]] = p.get("full_name") or p.get("username") or "Member"
 
     return [
         ActivityContributionResponse(
@@ -555,7 +564,7 @@ async def add_activity_contribution(
     row = (ins.data or [{}])[0]
     prof_res = (
         supabase.table("profiles")
-        .select("display_name, username")
+        .select("full_name, username")
         .eq("id", current_user.id)
         .limit(1)
         .execute()
@@ -563,7 +572,7 @@ async def add_activity_contribution(
     user_name = "Member"
     if prof_res.data:
         user_name = (
-            prof_res.data[0].get("display_name")
+            prof_res.data[0].get("full_name")
             or prof_res.data[0].get("username")
             or "Member"
         )

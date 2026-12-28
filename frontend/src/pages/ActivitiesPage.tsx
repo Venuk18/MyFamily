@@ -37,6 +37,7 @@ import {
 } from "../lib/api";
 import type { ActivityCategory, ActivityContributionType, ActivityRecord, ParticipationPolicy } from "../lib/api";
 import { supabase } from "../lib/supabase";
+import { PageSkeleton } from "../components/Skeleton";
 import { useUiStore } from "../uiStore";
 
 const CATEGORIES: { value: ActivityCategory; label: string }[] = [
@@ -183,13 +184,13 @@ export function ActivitiesPage() {
   });
 
   const rsvpMutation = useMutation({
-    mutationFn: ({ activityId, rsvp }: { activityId: string; rsvp: "accepted" | "declined" }) =>
+    mutationFn: ({ activityId, rsvp }: { activityId: string; rsvp: "accepted" | "maybe" | "declined" }) =>
       respondToActivityInvitation(activityId, rsvp),
     onSuccess: async (updated, vars) => {
       setSelectedActivity((curr) => (curr?.id === updated.id ? updated : curr));
       setFeedback({
         type: "success",
-        text: vars.rsvp === "accepted" ? "You joined the activity!" : "Your response has been saved.",
+        text: vars.rsvp === "accepted" ? "You're going!" : vars.rsvp === "maybe" ? "Marked as Maybe." : "Your response has been saved.",
       });
       await queryClient.invalidateQueries({ queryKey: ["family-activities", familyId] });
     },
@@ -324,11 +325,7 @@ export function ActivitiesPage() {
   }, [activities, discoveryFilter, searchQuery]);
 
   if (familiesQuery.isPending) {
-    return (
-      <div className="status-banner status-info">
-        <Loader2 size={16} className="spin" aria-hidden="true" /> Loading families...
-      </div>
-    );
+    return <PageSkeleton cards={3} />;
   }
 
   if (!selectedFamily) {
@@ -367,6 +364,7 @@ export function ActivitiesPage() {
   const parsedSelected = selectedActivity ? parseActivityDescription(selectedActivity.description) : null;
   const mySelectedRsvp = selectedActivity?.participants.find((p) => p.user_id === user?.id)?.rsvp_status;
   const joinedParticipants = selectedActivity?.participants.filter((p) => p.rsvp_status === "accepted") ?? [];
+  const maybeParticipants = selectedActivity?.participants.filter((p) => p.rsvp_status === "maybe") ?? [];
   const pendingParticipants = selectedActivity?.participants.filter((p) => p.rsvp_status === "pending") ?? [];
   const declinedParticipants = selectedActivity?.participants.filter((p) => p.rsvp_status === "declined") ?? [];
 
@@ -490,6 +488,14 @@ export function ActivitiesPage() {
                           onClick={() => rsvpMutation.mutate({ activityId: act.id, rsvp: "accepted" })}
                         >
                           <Check size={14} aria-hidden="true" /> Accept
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-outline"
+                          disabled={rsvpMutation.isPending}
+                          onClick={() => rsvpMutation.mutate({ activityId: act.id, rsvp: "maybe" })}
+                        >
+                          Maybe
                         </button>
                         <button
                           type="button"
@@ -825,7 +831,17 @@ export function ActivitiesPage() {
                         disabled={rsvpMutation.isPending}
                         onClick={() => rsvpMutation.mutate({ activityId: selectedActivity.id, rsvp: "accepted" })}
                       >
-                        <Check size={14} aria-hidden="true" /> Join Activity
+                        <Check size={14} aria-hidden="true" /> Accept
+                      </button>
+                    )}
+                    {mySelectedRsvp !== "maybe" && (
+                      <button
+                        type="button"
+                        className="button button-outline"
+                        disabled={rsvpMutation.isPending}
+                        onClick={() => rsvpMutation.mutate({ activityId: selectedActivity.id, rsvp: "maybe" })}
+                      >
+                        Maybe
                       </button>
                     )}
                     {mySelectedRsvp !== "declined" && (
@@ -842,7 +858,27 @@ export function ActivitiesPage() {
                 );
               })()}
 
-              <h4>Participating Members ({joinedParticipants.length})</h4>
+              <div className="mf-attendance-strip" aria-label="Attendance summary">
+                <span className="mf-att-pill is-going">{joinedParticipants.length} going</span>
+                <span className="mf-att-pill is-maybe">{maybeParticipants.length} maybe</span>
+                <span className="mf-att-pill is-pending">{pendingParticipants.length} pending</span>
+              </div>
+
+              {maybeParticipants.length > 0 && (
+                <>
+                  <h4>Maybe ({maybeParticipants.length})</h4>
+                  <div className="member-cards">
+                    {maybeParticipants.map((p) => (
+                      <div key={p.user_id} className="member-card-row">
+                        <div className="member-card-copy"><strong>{p.full_name}</strong></div>
+                        <span className="role-badge role-member">maybe</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <h4>Going ({joinedParticipants.length})</h4>
               {joinedParticipants.length === 0 ? (
                 <p className="muted-copy">No members have joined yet.</p>
               ) : (

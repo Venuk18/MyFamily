@@ -138,7 +138,7 @@ describe("ActivitiesPage", () => {
 
     // Open details modal
     fireEvent.click(screen.getByRole("button", { name: /Sunday Family Dinner/i }));
-    expect(await screen.findByText(/Participating Members \(1\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Going \(1\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Pending Invitations \(1\)/i)).toBeInTheDocument();
 
     // Open Create modal and submit
@@ -232,7 +232,7 @@ describe("ActivitiesPage", () => {
     expect(screen.getByText("No peeking")).toBeInTheDocument();
 
     // Join activity from modal
-    fireEvent.click(screen.getByRole("button", { name: /Join Activity/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Accept$/i }));
     await waitFor(() => {
       expect(respondRsvpMock).toHaveBeenCalledWith("act-game", "accepted");
     });
@@ -288,7 +288,7 @@ describe("ActivitiesPage", () => {
     // Non-invited member sees details of invite-only activity but cannot join
     fireEvent.click(screen.getByText("Priya's Invite-Only Craft"));
     expect(await screen.findByText(/This activity is invitation-only/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Join Activity/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Accept$/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Close details/i }));
 
     // Creator opens Invite Members from details modal and invites Priya

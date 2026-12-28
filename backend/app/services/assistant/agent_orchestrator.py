@@ -28,7 +28,47 @@ from app.services.sarvam import (
     SarvamMalformedResponseError,
     SarvamRateLimitError,
     SarvamTimeoutError,
+    call_sarvam_chat,
 )
+
+
+def _list_user_audience_options(supabase: Client, user_id: str) -> list[dict]:
+    try:
+        memberships = (
+            supabase.table("family_members")
+            .select("family_id")
+            .eq("user_id", user_id)
+            .execute()
+        ).data or []
+        fids = [m["family_id"] for m in memberships]
+        if not fids:
+            return []
+        fams = (
+            supabase.table("families")
+            .select("id, name, kind")
+            .in_("id", fids)
+            .execute()
+        ).data or []
+        all_members = (
+            supabase.table("family_members")
+            .select("family_id")
+            .in_("family_id", fids)
+            .execute()
+        ).data or []
+        counts: dict[str, int] = {}
+        for r in all_members:
+            counts[r["family_id"]] = counts.get(r["family_id"], 0) + 1
+        return [
+            {
+                "id": f["id"],
+                "name": f.get("name") or "Group",
+                "kind": f.get("kind") or "family",
+                "member_count": counts.get(f["id"], 1),
+            }
+            for f in fams
+        ]
+    except APIError:
+        return []
 
 
 def _map_sarvam_http_error(exc: Exception) -> HTTPException:
@@ -53,8 +93,92 @@ async def orchestrate_assistant_turn(
     Central MyFamily Experience Agent orchestrator (Phase 4C):
     intent classification -> authorized context -> experience planning ->
     read/proposal/confirmed execution through existing domain APIs.
+    Supports family-free general questions and conversational audience selection.
     """
     intent_info = classify_intent(payload.question, history=payload.history)
+
+    # Family-free mode: let users start talking immediately without choosing a family dropdown!
+    if not payload.family_id or not payload.family_id.strip():
+        audience_options = _list_user_audience_options(supabase, current_user.id)
+        needs_audience = intent_info.intent in (
+            "game",
+            "activity",
+            "task",
+            "group_coordination",
+            "storytelling",
+            "catchup",
+        )
+        if needs_audience:
+            prompt_map = {
+                "game": "Who would you like to play with?",
+                "activity": "Who is this activity for?",
+                "task": "Which group should this task belong to?",
+                "group_coordination": "Who would you like to invite or coordinate with?",
+                "storytelling": "Who should co-write this story with you?",
+                "catchup": "Which group would you like to catch up on?",
+            }
+            ask_text = prompt_map.get(intent_info.intent, "Who would you like to do this with?")
+            if not audience_options:
+                ask_text = (
+                    "I'd love to help set that up! You haven't joined a group yet — "
+                    "create a family or friends group first, or join with an invite link."
+                )
+            return AssistantChatResponse(
+                family_id="",
+                family_name="MyFamily Companion",
+                question=payload.question,
+                reply=ask_text,
+                found_in_family_data=False,
+                intent=intent_info.intent,
+                intent_confidence=intent_info.confidence,
+                clarification_required=True,
+                clarification_question=ask_text,
+                audience_selection_required=bool(audience_options),
+                audience_options=audience_options,
+                experience_type=intent_info.experience_type,
+                execution_status="clarification_needed",
+                model_used="intent-classifier",
+            )
+
+        # General conversation without needing any group selected
+        messages_prompt: list[dict[str, str]] = [
+            {
+                "role": "system",
+                "content": (
+                    "You are the friendly MyFamily Companion. Answer the user's general question "
+                    "clearly, warmly, and concisely. You can also mention that they can ask you "
+                    "to create a game, plan an activity, catch up on chats, or write a story anytime."
+                ),
+            }
+        ]
+        for turn in (payload.history or [])[-6:]:
+            messages_prompt.append({"role": "user", "content": turn.question})
+            messages_prompt.append({"role": "assistant", "content": turn.reply})
+        messages_prompt.append({"role": "user", "content": payload.question})
+
+        try:
+            reply_text, model_used = await call_sarvam_chat(messages_prompt, temperature=0.5, max_tokens=900)
+        except (SarvamConfigError, SarvamRateLimitError, SarvamTimeoutError, SarvamAPIError) as exc:
+            raise _map_sarvam_http_error(exc) from exc
+
+        return AssistantChatResponse(
+            family_id="",
+            family_name="MyFamily Companion",
+            question=payload.question,
+            reply=reply_text.strip(),
+            found_in_family_data=False,
+            suggested_followups=[
+                "Create a family quiz",
+                "Plan a weekend activity",
+                "Start a collaborative story",
+            ],
+            intent=intent_info.intent,
+            intent_confidence=intent_info.confidence,
+            experience_type="general",
+            execution_status="read_only",
+            model_used=model_used,
+        )
+
     ctx: AuthorizedGroupContext = retrieve_authorized_context(
         supabase,
         family_id=payload.family_id,

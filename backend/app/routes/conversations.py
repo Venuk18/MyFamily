@@ -41,6 +41,11 @@ class SendMessageRequest(BaseModel):
     attachment_url: str | None = Field(default=None, max_length=1000)
     attachment_type: Literal["image", "file", "voice"] | None = None
     attachment_name: str | None = Field(default=None, max_length=255)
+    reply_to_message_id: str | None = Field(default=None, max_length=120)
+
+
+class ToggleReactionRequest(BaseModel):
+    emoji: str = Field(min_length=1, max_length=16)
 
 
 class MarkReadRequest(BaseModel):
@@ -158,7 +163,11 @@ async def list_my_conversations(
     for msg in msgs_res.data or []:
         cid = msg["conversation_id"]
         if cid not in last_msg_by_conv:
-            last_msg_by_conv[cid] = msg
+            prof = profile_by_id.get(msg["sender_id"], {})
+            last_msg_by_conv[cid] = {
+                **msg,
+                "sender_name": prof.get("full_name") or "Member",
+            }
         my_last_read = read_by_conv.get(cid, "1970-01-01T00:00:00Z")
         if msg["sender_id"] != current_user.id and msg["created_at"] > my_last_read:
             unread_by_conv[cid] = unread_by_conv.get(cid, 0) + 1
@@ -309,19 +318,65 @@ async def list_messages(
     """Fetch paginated messages for an authorized conversation."""
     _require_participant(supabase, conversation_id, current_user.id)
 
-    query = (
-        supabase.table("messages")
-        .select("id, conversation_id, sender_id, content, attachment_url, attachment_type, attachment_name, created_at")
-        .eq("conversation_id", conversation_id)
-        .order("created_at", desc=True)
-        .limit(limit)
-    )
-    if before:
-        query = query.lt("created_at", before)
+    try:
+        query = (
+            supabase.table("messages")
+            .select(
+                "id, conversation_id, sender_id, content, attachment_url, attachment_type, "
+                "attachment_name, reply_to_message_id, reactions, created_at"
+            )
+            .eq("conversation_id", conversation_id)
+            .order("created_at", desc=True)
+            .limit(limit)
+        )
+        if before:
+            query = query.lt("created_at", before)
+        res = query.execute()
+    except APIError as exc:
+        if getattr(exc, "code", None) in ("42703", "PGRST204"):
+            fallback_query = (
+                supabase.table("messages")
+                .select(
+                    "id, conversation_id, sender_id, content, attachment_url, attachment_type, "
+                    "attachment_name, created_at"
+                )
+                .eq("conversation_id", conversation_id)
+                .order("created_at", desc=True)
+                .limit(limit)
+            )
+            if before:
+                fallback_query = fallback_query.lt("created_at", before)
+            res = fallback_query.execute()
+        else:
+            raise
 
-    res = query.execute()
     rows = list(reversed(res.data or []))
-    sender_ids = list({r["sender_id"] for r in rows})
+    row_by_id = {r["id"]: r for r in rows}
+    missing_reply_ids = list(
+        {
+            r["reply_to_message_id"]
+            for r in rows
+            if r.get("reply_to_message_id") and r["reply_to_message_id"] not in row_by_id
+        }
+    )
+    if missing_reply_ids:
+        try:
+            rep_res = (
+                supabase.table("messages")
+                .select("id, sender_id, content, attachment_type")
+                .eq("conversation_id", conversation_id)
+                .in_("id", missing_reply_ids)
+                .execute()
+            )
+            for rr in rep_res.data or []:
+                row_by_id[rr["id"]] = rr
+        except APIError:
+            pass
+
+    sender_ids = list(
+        {r["sender_id"] for r in rows}
+        | {row_by_id[rid]["sender_id"] for rid in row_by_id if row_by_id[rid].get("sender_id")}
+    )
     profiles_by_id: dict[str, dict] = {}
     if sender_ids:
         prof_res = (
@@ -332,13 +387,29 @@ async def list_messages(
         )
         profiles_by_id = {p["id"]: p for p in (prof_res.data or [])}
 
-    return [
-        {
-            **row,
-            "sender": profiles_by_id.get(row["sender_id"], {"id": row["sender_id"], "full_name": "Member"}),
-        }
-        for row in rows
-    ]
+    enriched: list[dict] = []
+    for row in rows:
+        reply_to = None
+        rid = row.get("reply_to_message_id")
+        if rid and rid in row_by_id:
+            target = row_by_id[rid]
+            t_sender = profiles_by_id.get(target["sender_id"], {})
+            reply_to = {
+                "id": target["id"],
+                "sender_id": target["sender_id"],
+                "sender_name": t_sender.get("full_name") or "Member",
+                "content": (target.get("content") or "")[:140],
+                "attachment_type": target.get("attachment_type"),
+            }
+        enriched.append(
+            {
+                **row,
+                "reactions": row.get("reactions") if isinstance(row.get("reactions"), dict) else {},
+                "reply_to": reply_to,
+                "sender": profiles_by_id.get(row["sender_id"], {"id": row["sender_id"], "full_name": "Member"}),
+            }
+        )
+    return enriched
 
 
 @router.post("/{conversation_id}/messages", status_code=status.HTTP_201_CREATED)
@@ -357,20 +428,57 @@ async def send_message(
             detail="Message content or attachment is required.",
         )
 
-    inserted = (
-        supabase.table("messages")
-        .insert(
-            {
-                "conversation_id": conversation_id,
-                "sender_id": current_user.id,
-                "content": payload.content.strip(),
-                "attachment_url": payload.attachment_url,
-                "attachment_type": payload.attachment_type,
-                "attachment_name": payload.attachment_name,
-            }
+    reply_preview: dict | None = None
+    if payload.reply_to_message_id:
+        target_res = (
+            supabase.table("messages")
+            .select("id, sender_id, content, attachment_type")
+            .eq("id", payload.reply_to_message_id)
+            .eq("conversation_id", conversation_id)
+            .limit(1)
+            .execute()
         )
-        .execute()
-    )
+        if not target_res.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Referenced message not found in this conversation.",
+            )
+        target = target_res.data[0]
+        prof_res = (
+            supabase.table("profiles")
+            .select("full_name")
+            .eq("id", target["sender_id"])
+            .limit(1)
+            .execute()
+        )
+        reply_preview = {
+            "id": target["id"],
+            "sender_id": target["sender_id"],
+            "sender_name": (prof_res.data[0].get("full_name") if prof_res.data else None) or "Member",
+            "content": (target.get("content") or "")[:140],
+            "attachment_type": target.get("attachment_type"),
+        }
+
+    insert_data: dict[str, object] = {
+        "conversation_id": conversation_id,
+        "sender_id": current_user.id,
+        "content": payload.content.strip(),
+        "attachment_url": payload.attachment_url,
+        "attachment_type": payload.attachment_type,
+        "attachment_name": payload.attachment_name,
+    }
+    if payload.reply_to_message_id:
+        insert_data["reply_to_message_id"] = payload.reply_to_message_id
+
+    try:
+        inserted = supabase.table("messages").insert(insert_data).execute()
+    except APIError as exc:
+        if "reply_to_message_id" in insert_data and getattr(exc, "code", None) in ("42703", "PGRST204"):
+            insert_data.pop("reply_to_message_id", None)
+            inserted = supabase.table("messages").insert(insert_data).execute()
+        else:
+            raise
+
     msg = inserted.data[0]
     now_iso = msg["created_at"]
 
@@ -381,11 +489,76 @@ async def send_message(
 
     return {
         **msg,
+        "reactions": msg.get("reactions") if isinstance(msg.get("reactions"), dict) else {},
+        "reply_to": reply_preview,
         "sender": {
             "id": current_user.id,
             "full_name": current_user.full_name,
         },
     }
+
+
+@router.post("/{conversation_id}/messages/{message_id}/reactions")
+async def toggle_message_reaction(
+    conversation_id: str,
+    message_id: str,
+    payload: ToggleReactionRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> dict:
+    """Toggle an emoji reaction for the current user on an authorized message."""
+    _require_participant(supabase, conversation_id, current_user.id)
+    emoji = payload.emoji.strip()
+    if not emoji:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Emoji is required.")
+
+    try:
+        res = (
+            supabase.table("messages")
+            .select("id, reactions")
+            .eq("id", message_id)
+            .eq("conversation_id", conversation_id)
+            .limit(1)
+            .execute()
+        )
+    except APIError as exc:
+        if getattr(exc, "code", None) in ("42703", "PGRST204"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Run migration 015_message_replies_reactions_and_activity_maybe.sql to enable reactions.",
+            ) from exc
+        raise
+
+    if not res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
+
+    raw_reactions = res.data[0].get("reactions")
+    reactions: dict[str, list[str]] = (
+        {k: list(v) for k, v in raw_reactions.items() if isinstance(v, list)}
+        if isinstance(raw_reactions, dict)
+        else {}
+    )
+    users = reactions.get(emoji, [])
+    if current_user.id in users:
+        users = [uid for uid in users if uid != current_user.id]
+    else:
+        users = [*users, current_user.id]
+    if users:
+        reactions[emoji] = users
+    else:
+        reactions.pop(emoji, None)
+
+    try:
+        supabase.table("messages").update({"reactions": reactions}).eq("id", message_id).execute()
+    except APIError as exc:
+        if getattr(exc, "code", None) in ("42703", "PGRST204"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Run migration 015_message_replies_reactions_and_activity_maybe.sql to enable reactions.",
+            ) from exc
+        raise
+
+    return {"message_id": message_id, "reactions": reactions}
 
 
 @router.post("/{conversation_id}/read")

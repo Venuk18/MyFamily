@@ -1157,3 +1157,130 @@ async def cancel_game_session(
         .data[0]
     )
     return _build_session_detail(supabase, updated, current_user.id)
+
+
+@router.post("/{session_id}/rematch", response_model=GameSessionDetailResponse, status_code=status.HTTP_201_CREATED)
+async def rematch_game_session(
+    session_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> GameSessionDetailResponse:
+    """Create a fresh lobby rematch using the same group, players, rules, and questions."""
+    old_session, _ = _load_session_and_require_member(supabase, session_id, current_user.id)
+    old_players = (
+        supabase.table("game_session_players")
+        .select("user_id")
+        .eq("session_id", session_id)
+        .execute()
+        .data
+        or []
+    )
+    old_questions = (
+        supabase.table("game_questions")
+        .select("*")
+        .eq("session_id", session_id)
+        .order("round_number")
+        .execute()
+        .data
+        or []
+    )
+    if not old_questions:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot rematch a game with no rounds.",
+        )
+
+    session_insert: dict[str, object] = {
+        "family_id": old_session["family_id"],
+        "activity_id": old_session.get("activity_id"),
+        "created_by": current_user.id,
+        "title": old_session["title"],
+        "description": old_session.get("description") or "",
+        "game_type": old_session.get("game_type") or "who_knows_best",
+        "category": old_session.get("category") or "bonding_game",
+        "difficulty": old_session.get("difficulty") or "easy",
+        "estimated_duration_minutes": old_session.get("estimated_duration_minutes") or 10,
+        "max_participants": old_session.get("max_participants") or 12,
+        "participation_modes": old_session.get("participation_modes") or ["in_person", "remote"],
+        "objective": old_session.get("objective") or "",
+        "winning_conditions": old_session.get("winning_conditions") or "",
+        "scoring_model": old_session.get("scoring_model") or "points_per_round",
+        "materials": old_session.get("materials") or [],
+        "host_personality": old_session.get("host_personality") or "energetic",
+        "visibility": old_session.get("visibility") or "group",
+        "session_code": _generate_session_code(),
+        "instructions": old_session.get("instructions") or [],
+        "rules": old_session.get("rules") or [],
+        "total_rounds": len(old_questions),
+        "min_players": int(old_session.get("min_players") or 2),
+        "current_round": 0,
+        "round_phase": "lobby",
+        "status": "lobby",
+    }
+
+    try:
+        new_session = supabase.table("game_sessions").insert(session_insert).execute().data[0]
+    except APIError as exc:
+        if getattr(exc, "code", None) in ("PGRST204", "42703"):
+            for col in (
+                "estimated_duration_minutes", "max_participants", "participation_modes",
+                "objective", "winning_conditions", "scoring_model", "materials",
+                "host_personality", "visibility", "session_code",
+            ):
+                session_insert.pop(col, None)
+            new_session = supabase.table("game_sessions").insert(session_insert).execute().data[0]
+        else:
+            _handle_game_db_error(exc)
+            raise
+
+    new_sid = new_session["id"]
+    now_iso = datetime.now(timezone.utc).isoformat()
+    player_ids = list(dict.fromkeys([current_user.id, *[p["user_id"] for p in old_players]]))
+    for uid in player_ids:
+        is_host = uid == current_user.id
+        supabase.table("game_session_players").insert(
+            {
+                "session_id": new_sid,
+                "user_id": uid,
+                "status": "joined" if is_host else "pending",
+                "is_ready": is_host,
+                "joined_at": now_iso if is_host else None,
+            }
+        ).execute()
+        if is_host:
+            supabase.table("game_scores").insert(
+                {
+                    "session_id": new_sid,
+                    "user_id": uid,
+                    "score": 0,
+                    "correct_count": 0,
+                    "answered_count": 0,
+                }
+            ).execute()
+
+    for idx, q in enumerate(old_questions, start=1):
+        q_insert: dict[str, object] = {
+            "session_id": new_sid,
+            "round_number": idx,
+            "round_title": q.get("round_title") or f"Round {idx}",
+            "instructions": q.get("instructions") or "",
+            "prompt": q["prompt"],
+            "response_type": q.get("response_type") or "multiple_choice",
+            "options": q.get("options") or [],
+            "correct_option_index": q.get("correct_option_index") if q.get("correct_option_index") is not None else 0,
+            "explanation": q.get("explanation") or "",
+            "time_limit_seconds": q.get("time_limit_seconds"),
+            "hint": q.get("hint"),
+            "points": int(q.get("points") or 100),
+        }
+        try:
+            supabase.table("game_questions").insert(q_insert).execute()
+        except APIError as exc:
+            if getattr(exc, "code", None) in ("PGRST204", "42703"):
+                for col in ("round_title", "instructions", "response_type", "time_limit_seconds", "hint"):
+                    q_insert.pop(col, None)
+                supabase.table("game_questions").insert(q_insert).execute()
+            else:
+                raise
+
+    return _build_session_detail(supabase, new_session, current_user.id)

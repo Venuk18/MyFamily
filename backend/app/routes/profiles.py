@@ -189,6 +189,139 @@ async def lookup_user_for_chat(
     }
 
 
+@router.get("/contacts")
+async def list_my_contacts(
+    q: str = Query(default="", max_length=120),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> list[dict]:
+    """
+    Return deduplicated contacts from all families/groups the user belongs to
+    plus recent direct-chat peers. Never exposes email addresses.
+    """
+    try:
+        my_memberships = (
+            supabase.table("family_members")
+            .select("family_id")
+            .eq("user_id", current_user.id)
+            .execute()
+        ).data or []
+        family_ids = [row["family_id"] for row in my_memberships]
+
+        groups_by_id: dict[str, dict] = {}
+        groups_by_user: dict[str, list[dict]] = {}
+        candidate_ids: set[str] = set()
+
+        if family_ids:
+            fams_res = (
+                supabase.table("families")
+                .select("id, name, kind")
+                .in_("id", family_ids)
+                .execute()
+            ).data or []
+            for f in fams_res:
+                groups_by_id[f["id"]] = {
+                    "id": f["id"],
+                    "name": f.get("name") or "Group",
+                    "kind": f.get("kind") or "family",
+                }
+
+            all_fm = (
+                supabase.table("family_members")
+                .select("family_id, user_id")
+                .in_("family_id", family_ids)
+                .execute()
+            ).data or []
+            for row in all_fm:
+                uid = row["user_id"]
+                if uid == current_user.id:
+                    continue
+                candidate_ids.add(uid)
+                g_info = groups_by_id.get(row["family_id"])
+                if g_info:
+                    existing = groups_by_user.setdefault(uid, [])
+                    if not any(g["id"] == g_info["id"] for g in existing):
+                        existing.append(g_info)
+
+        # Include recent direct-message peers so users can quickly resume or search contacts
+        my_parts = (
+            supabase.table("conversation_participants")
+            .select("conversation_id")
+            .eq("user_id", current_user.id)
+            .execute()
+        ).data or []
+        recent_dm_at: dict[str, str] = {}
+        if my_parts:
+            conv_ids = [p["conversation_id"] for p in my_parts]
+            dm_convs = (
+                supabase.table("conversations")
+                .select("id, updated_at")
+                .in_("id", conv_ids)
+                .eq("kind", "direct")
+                .execute()
+            ).data or []
+            dm_updated = {c["id"]: c.get("updated_at") or "" for c in dm_convs}
+            if dm_updated:
+                dm_parts = (
+                    supabase.table("conversation_participants")
+                    .select("conversation_id, user_id")
+                    .in_("conversation_id", list(dm_updated.keys()))
+                    .execute()
+                ).data or []
+                for p in dm_parts:
+                    uid = p["user_id"]
+                    if uid == current_user.id:
+                        continue
+                    candidate_ids.add(uid)
+                    ts = dm_updated.get(p["conversation_id"], "")
+                    if ts > recent_dm_at.get(uid, ""):
+                        recent_dm_at[uid] = ts
+
+        if not candidate_ids:
+            return []
+
+        profs = (
+            supabase.table("profiles")
+            .select("id, username, full_name, avatar_url")
+            .in_("id", list(candidate_ids))
+            .execute()
+        ).data or []
+    except APIError as exc:
+        _raise_for_postgrest_error(exc)
+
+    query = q.strip().lower()
+    contacts: list[dict] = []
+    for p in profs:
+        uid = p["id"]
+        full_name = p.get("full_name") or "MyFamily Member"
+        username = p.get("username")
+        if query:
+            hay = f"{full_name} {username or ''} {uid}".lower()
+            if query not in hay:
+                continue
+        contacts.append(
+            {
+                "id": uid,
+                "username": username,
+                "full_name": full_name,
+                "avatar_url": p.get("avatar_url"),
+                "groups": groups_by_user.get(uid, []),
+                "last_chatted_at": recent_dm_at.get(uid) or None,
+            }
+        )
+
+    recent = sorted(
+        [c for c in contacts if c["last_chatted_at"]],
+        key=lambda c: c["last_chatted_at"] or "",
+        reverse=True,
+    )
+    others = sorted(
+        [c for c in contacts if not c["last_chatted_at"]],
+        key=lambda c: c["full_name"].lower(),
+    )
+    return recent + others
+
+
 @router.patch("/me", response_model=ProfileResponse)
 async def update_my_profile(
     payload: ProfileUpdateRequest,

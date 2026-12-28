@@ -125,7 +125,7 @@ describe("FamilyAssistantPage", () => {
     expect(input.value).toBe("What are our latest family plans?");
 
     fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
-    expect(await screen.findByText(/Searching The Sharmas conversations/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Thinking for/i)).toBeInTheDocument();
 
     resolveAsk({
       family_id: "fam-1",
@@ -155,9 +155,26 @@ describe("FamilyAssistantPage", () => {
     askFamilyAssistantMock
       .mockRejectedValueOnce(new Error("Sarvam AI timed out"))
       .mockResolvedValueOnce({
+        family_id: "",
+        family_name: "MyFamily Companion",
+        question: "Create a family quiz",
+        reply: "Who would you like to play with?",
+        found_in_family_data: false,
+        source_message_ids: [],
+        sources: [],
+        clarification_required: true,
+        clarification_question: "Who would you like to play with?",
+        audience_selection_required: true,
+        audience_options: [
+          { id: "fam-1", name: "The Sharmas", kind: "family", member_count: 6 },
+          { id: "fam-2", name: "College Friends", kind: "friends", member_count: 6 },
+        ],
+        model_used: "intent-classifier",
+      })
+      .mockResolvedValueOnce({
         family_id: "fam-2",
         family_name: "College Friends",
-        question: "Any trip plans?",
+        question: "Create a family quiz",
         reply: "Coorg trip next month.",
         found_in_family_data: true,
         source_message_ids: [],
@@ -175,15 +192,17 @@ describe("FamilyAssistantPage", () => {
     expect(await screen.findByText(/Sarvam AI timed out/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
 
-    // Switch family to fam-2
-    const select = screen.getByLabelText(/Select family/i);
-    fireEvent.change(select, { target: { value: "fam-2" } });
+    // Verify there is NO confusing family dropdown; AI asks who to play with inline instead
+    expect(screen.queryByLabelText(/Select family/i)).not.toBeInTheDocument();
 
-    fireEvent.change(input, { target: { value: "Any trip plans?" } });
+    fireEvent.change(input, { target: { value: "Create a family quiz" } });
     fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
 
+    expect(await screen.findByRole("region", { name: /Choose participants/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /College Friends/i }));
+
     await waitFor(() => {
-      expect(askFamilyAssistantMock).toHaveBeenLastCalledWith("fam-2", "Any trip plans?");
+      expect(askFamilyAssistantMock).toHaveBeenLastCalledWith("fam-2", "Create a family quiz");
     });
     expect(await screen.findByText("Coorg trip next month.")).toBeInTheDocument();
   });

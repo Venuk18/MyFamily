@@ -102,13 +102,14 @@ async def assistant_chat(
         payload=payload,
         current_user=current_user,
     )
-    persist_assistant_chat_turn(
-        supabase,
-        user_id=current_user.id,
-        family_id=payload.family_id,
-        question=payload.question,
-        response=result,
-    )
+    if payload.family_id:
+        persist_assistant_chat_turn(
+            supabase,
+            user_id=current_user.id,
+            family_id=payload.family_id,
+            question=payload.question,
+            response=result,
+        )
     return result
 
 

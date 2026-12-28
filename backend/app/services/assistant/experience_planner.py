@@ -50,21 +50,40 @@ _CONFIRM_PHRASES = {
 }
 
 
+_WORD_NUMBERS = {
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+
+
 def _extract_rounds(text: str) -> int | None:
     m = re.search(r"\b(\d{1,2})\s*(?:questions|rounds)\b", text)
     if m:
         val = int(m.group(1))
         if 2 <= val <= 10:
             return val
+    mw = re.search(
+        r"\b(two|three|four|five|six|seven|eight|nine|ten)\s*(?:questions|rounds)\b",
+        text,
+    )
+    if mw:
+        return _WORD_NUMBERS[mw.group(1)]
     return None
 
 
 def _extract_difficulty(text: str) -> Literal["easy", "medium", "challenging"] | None:
-    if "easy" in text:
+    if "easy" in text or "easier" in text or "simpler" in text:
         return "easy"
-    if "medium" in text:
+    if "medium" in text or "balanced" in text:
         return "medium"
-    if "hard" in text or "challenging" in text:
+    if "hard" in text or "harder" in text or "challenging" in text or "tougher" in text:
         return "challenging"
     return None
 
@@ -170,7 +189,7 @@ def plan_experience(
             requires_confirmation=False,
         )
 
-    # Multi-turn modification of an existing proposal (e.g. "Make it 10 questions.", "Another one")
+    # Multi-turn modification of an existing proposal (e.g. "Make it 10 questions.", "Add a team round")
     if has_active_proposal and (
         rounds is not None
         or difficulty is not None
@@ -178,7 +197,7 @@ def plan_experience(
         or language_hint is not None
         or age_hint is not None
         or intent_info.requested_group_size is not None
-        or any(p in lowered for p in ("make it", "change it", "more interesting", "suitable for", "rule", "rules"))
+        or any(p in lowered for p in ("make it", "change it", "more interesting", "suitable for", "rule", "rules", "team round", "easier", "harder"))
     ):
         return ExperiencePlan(
             intent="followup",

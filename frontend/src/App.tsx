@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   CalendarDays,
@@ -28,6 +28,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { CircleArtwork } from "./components/CircleArtwork";
+import { PageSkeleton } from "./components/Skeleton";
 import { useAuth } from "./context/AuthContext";
 import {
   CURRENT_DEMO_USER_ID,
@@ -36,7 +37,16 @@ import {
   getMemberById,
 } from "./data/demoFamily";
 
-import { checkDemoAccess, getMyProfile, listFamilies, listFamilyMembers, listMyConversations } from "./lib/api";
+import {
+  checkDemoAccess,
+  getMyProfile,
+  listFamilies,
+  listFamilyActivities,
+  listFamilyMembers,
+  listGameSessions,
+  listMyContacts,
+  listMyConversations,
+} from "./lib/api";
 import type { Family, Profile } from "./lib/api";
 
 import { DashboardPage } from "./pages/DashboardPage";
@@ -46,27 +56,33 @@ import { HomePage } from "./pages/HomePage";
 import { useChatStore } from "./store/chatStore";
 import { useUiStore } from "./uiStore";
 
-const CreateFamilyPage = lazy(() => import("./pages/CreateFamilyPage").then(m => ({ default: m.CreateFamilyPage })));
+const loadCreateFamilyPage = () => import("./pages/CreateFamilyPage").then(m => ({ default: m.CreateFamilyPage }));
+const CreateFamilyPage = lazy(loadCreateFamilyPage);
 const FloatingCompanion = lazy(() => import("./components/FloatingCompanion").then(m => ({ default: m.FloatingCompanion })));
 const FamilyMembersPage = lazy(() => import("./pages/FamilyMembersPage").then(m => ({ default: m.FamilyMembersPage })));
 const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage").then(m => ({ default: m.ForgotPasswordPage })));
 const JoinFamilyPage = lazy(() => import("./pages/JoinFamilyPage").then(m => ({ default: m.JoinFamilyPage })));
 const LoginPage = lazy(() => import("./pages/LoginPage").then(m => ({ default: m.LoginPage })));
 const ProfilePage = lazy(() => import("./pages/ProfilePage").then(m => ({ default: m.ProfilePage })));
-const RealCatchUpPage = lazy(() => import("./pages/RealCatchUpPage").then(m => ({ default: m.RealCatchUpPage })));
-const RealChatPage = lazy(() => import("./pages/RealChatPage").then(m => ({ default: m.RealChatPage })));
+const loadRealCatchUpPage = () => import("./pages/RealCatchUpPage").then(m => ({ default: m.RealCatchUpPage }));
+const RealCatchUpPage = lazy(loadRealCatchUpPage);
+const loadRealChatPage = () => import("./pages/RealChatPage").then(m => ({ default: m.RealChatPage }));
+const RealChatPage = lazy(loadRealChatPage);
 const RegisterPage = lazy(() => import("./pages/RegisterPage").then(m => ({ default: m.RegisterPage })));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage").then(m => ({ default: m.ResetPasswordPage })));
 const TasksPage = lazy(() => import("./pages/TasksPage").then(m => ({ default: m.TasksPage })));
 const CatchUpPage = lazy(() => import("./features/catchup/CatchUpPage").then(m => ({ default: m.CatchUpPage })));
 const ChatPage = lazy(() => import("./features/chat/ChatPage").then(m => ({ default: m.ChatPage })));
 
-const ActivitiesPage = lazy(() => import("./pages/ActivitiesPage").then(m => ({ default: m.ActivitiesPage })));
-const FamilyAssistantPage = lazy(() => import("./pages/FamilyAssistantPage").then(m => ({ default: m.FamilyAssistantPage })));
-const GamesPage = lazy(() => import("./pages/GamesPage").then(m => ({ default: m.GamesPage })));
+const loadActivitiesPage = () => import("./pages/ActivitiesPage").then(m => ({ default: m.ActivitiesPage }));
+const ActivitiesPage = lazy(loadActivitiesPage);
+const loadFamilyAssistantPage = () => import("./pages/FamilyAssistantPage").then(m => ({ default: m.FamilyAssistantPage }));
+const FamilyAssistantPage = lazy(loadFamilyAssistantPage);
+const loadGamesPage = () => import("./pages/GamesPage").then(m => ({ default: m.GamesPage }));
+const GamesPage = lazy(loadGamesPage);
 
 function ExperiencePage({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<div className="status-banner status-info" role="status"><Loader2 size={16} className="spin" /> Loading experience...</div>}>{children}</Suspense>;
+  return <Suspense fallback={<PageSkeleton cards={3} />}>{children}</Suspense>;
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -214,6 +230,7 @@ function App() {
 
 function AuthenticatedShell({ children }: { children: ReactNode }) {
   const { user, signOut } = useAuth();
+  const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
   const mobileNavOpen = useUiStore((state) => state.mobileNavOpen);
@@ -242,6 +259,31 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
   const families = familiesQuery.data ?? [];
   const activeFamily: Family | null =
     families.find((f) => f.id === activeFamilyId) ?? families[0] ?? null;
+
+  function prefetchRoute(path: string) {
+    if (path === "/chat") {
+      void loadRealChatPage();
+      void queryClient.prefetchQuery({ queryKey: ["real-conversations"], queryFn: listMyConversations, staleTime: 60_000 });
+      void queryClient.prefetchQuery({ queryKey: ["my-contacts"], queryFn: () => listMyContacts(), staleTime: 60_000 });
+    } else if (path === "/assistant") {
+      void loadFamilyAssistantPage();
+      void queryClient.prefetchQuery({ queryKey: ["my-contacts"], queryFn: () => listMyContacts(), staleTime: 60_000 });
+    } else if (path === "/games") {
+      void loadGamesPage();
+      if (activeFamily?.id) {
+        void queryClient.prefetchQuery({ queryKey: ["game-sessions", activeFamily.id], queryFn: () => listGameSessions(activeFamily.id), staleTime: 60_000 });
+      }
+    } else if (path === "/activities") {
+      void loadActivitiesPage();
+      if (activeFamily?.id) {
+        void queryClient.prefetchQuery({ queryKey: ["family-activities", activeFamily.id], queryFn: () => listFamilyActivities(activeFamily.id), staleTime: 60_000 });
+      }
+    } else if (path === "/catch-up") {
+      void loadRealCatchUpPage();
+    } else if (path === "/families/new") {
+      void loadCreateFamilyPage();
+    }
+  }
 
   useEffect(() => {
     if (activeFamily && activeFamily.id !== activeFamilyId) {
@@ -374,6 +416,8 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
               key={path}
               to={path}
               end={path === "/"}
+              onMouseEnter={() => prefetchRoute(path)}
+              onFocus={() => prefetchRoute(path)}
               onClick={() => { closeMobileNav(); setSwitcherOpen(false); }}
               className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""} ${accent ? "nav-link-accent" : ""}`}
             >
@@ -508,19 +552,6 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
             <span>Activities</span>
           </NavLink>
         </nav>
-
-        {profile?.is_demo_account && (
-          <div style={{ marginTop: 8 }}>
-            <NavLink
-              to="/demo"
-              onClick={() => { closeMobileNav(); setSwitcherOpen(false); }}
-              className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`}
-            >
-              <Users size={19} strokeWidth={1.8} />
-              <span>Explore Demo</span>
-            </NavLink>
-          </div>
-        )}
       </main>
       <Suspense fallback={null}><FloatingCompanion /></Suspense>
     </div>

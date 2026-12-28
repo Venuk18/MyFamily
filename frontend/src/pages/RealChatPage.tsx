@@ -1,24 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  Check,
   CheckCheck,
-  Heart,
+  ChevronUp,
   Image as ImageIcon,
   Loader2,
   MessageCircle,
   Plus,
+  Reply,
   Search,
   Send,
+  Smile,
   Sparkles,
-  Users,
   UsersRound,
   X,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MessageListenButton } from "../components/MessageListenButton";
 import { MessageTranslateControl } from "../components/MessageTranslateButton";
+import { NewChatPickerModal } from "../components/NewChatPickerModal";
+import { ChatListSkeleton, MessageListSkeleton } from "../components/Skeleton";
 import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
 import { useAuth } from "../context/AuthContext";
 import {
@@ -26,18 +30,63 @@ import {
   getMyProfile,
   getProactiveConversationMessages,
   listConversationMessages,
-  listFamilies,
-  listFamilyMembers,
+  listMyContacts,
   listMyConversations,
   listProactiveConversations,
-  lookupUserById,
   markConversationRead,
   replyToProactiveConversation,
   sendConversationMessage,
   shareExperienceToGroup,
+  toggleMessageReaction,
 } from "../lib/api";
-import type { AssistantConversationSummary, ConversationRecord, MessageRecord, UserLookupResult } from "../lib/api";
+import type {
+  AssistantConversationSummary,
+  ConversationRecord,
+  MessageRecord,
+} from "../lib/api";
 import { supabase } from "../lib/supabase";
+
+const QUICK_REACTIONS = ["❤️", "👍", "😂", "😮", "🙏"];
+const PAGE_SIZE = 40;
+const SENDER_COLORS = ["#1b7f5a", "#c2593b", "#2563eb", "#7c3aed", "#0d9488", "#b45309"];
+
+function senderTone(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return SENDER_COLORS[hash % SENDER_COLORS.length];
+}
+
+function getInitials(name: string): string {
+  return (
+    name
+      .split(" ")
+      .filter(Boolean)
+      .map((p) => p[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "?"
+  );
+}
+
+function formatSmartTime(iso?: string | null): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  const now = new Date();
+  if (dt.toDateString() === now.toDateString()) {
+    return dt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  const yest = new Date(now);
+  yest.setDate(yest.getDate() - 1);
+  if (dt.toDateString() === yest.toDateString()) return "Yesterday";
+  const diffDays = Math.floor((now.getTime() - dt.getTime()) / 86_400_000);
+  if (diffDays < 7) {
+    return dt.toLocaleDateString([], { weekday: "short" });
+  }
+  return dt.toLocaleDateString([], { month: "short", day: "numeric" });
+}
 
 export function RealChatPage() {
   const { user } = useAuth();
@@ -48,10 +97,14 @@ export function RealChatPage() {
   const highlightMsgParam = searchParams.get("msg");
 
   const [selectedConvId, setSelectedConvId] = useState<string | null>(initialConvParam);
-  const [selectedAssistantFamilyId, setSelectedAssistantFamilyId] = useState<string | null>(initialAssistantParam);
+  const [selectedAssistantFamilyId, setSelectedAssistantFamilyId] = useState<string | null>(
+    initialAssistantParam,
+  );
   const [assistantReplyDraft, setAssistantReplyDraft] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [draft, setDraft] = useState("");
+  const [replyingTo, setReplyingTo] = useState<MessageRecord | null>(null);
+  const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<{
     url: string;
     type: "image" | "file";
@@ -61,31 +114,54 @@ export function RealChatPage() {
     language?: string | null;
     previousDraft: string;
   } | null>(null);
-  const [mobileShowThread, setMobileShowThread] = useState(Boolean(initialConvParam || initialAssistantParam));
+  const [mobileShowThread, setMobileShowThread] = useState(
+    Boolean(initialConvParam || initialAssistantParam),
+  );
   const [showNewModal, setShowNewModal] = useState(false);
-  const [newConvKind, setNewConvKind] = useState<"direct" | "group">("direct");
-  const [newGroupTitle, setNewGroupTitle] = useState("");
-  const [selectedPeerId, setSelectedPeerId] = useState("");
   const [chatFilter, setChatFilter] = useState<"all" | "unread" | "group" | "direct">("all");
-  const [lookupInput, setLookupInput] = useState("");
-  const [lookupResult, setLookupResult] = useState<UserLookupResult | null>(null);
-  const [lookupError, setLookupError] = useState<string | null>(null);
-  const [lookupLoading, setLookupLoading] = useState(false);
   const [sharedMsgIds, setSharedMsgIds] = useState<Record<string, string>>({});
-  const [selectedFamilyForGroup, setSelectedFamilyForGroup] = useState("");
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [olderMessagesByConv, setOlderMessagesByConv] = useState<Record<string, MessageRecord[]>>({});
+  const [hasMoreByConv, setHasMoreByConv] = useState<Record<string, boolean>>({});
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const lastTypingBroadcastRef = useRef(0);
+  const typingChannelRef = useRef<ReturnType<NonNullable<typeof supabase>["channel"]> | null>(null);
+  const typingTimersRef = useRef<Record<string, number>>({});
 
   const conversationsQuery = useQuery({
     queryKey: ["real-conversations"],
     queryFn: listMyConversations,
+    staleTime: 20_000,
+  });
+
+  const contactsQuery = useQuery({
+    queryKey: ["my-contacts"],
+    queryFn: () => listMyContacts(),
+    staleTime: 60_000,
   });
 
   const proactiveConvsQuery = useQuery({
     queryKey: ["proactive-conversations"],
     queryFn: listProactiveConversations,
+    staleTime: 30_000,
   });
+
+  const profileQuery = useQuery({
+    queryKey: ["my-profile"],
+    queryFn: getMyProfile,
+    staleTime: 5 * 60_000,
+  });
+  const preferredLanguage = profileQuery.data?.preferred_language || "en-IN";
+  const myDisplayName =
+    profileQuery.data?.full_name ||
+    (user?.user_metadata?.full_name as string | undefined) ||
+    "Someone";
+
   const proactiveConversations: AssistantConversationSummary[] = proactiveConvsQuery.data ?? [];
   const activeAssistantConv = selectedAssistantFamilyId
     ? proactiveConversations.find((c) => c.family_id === selectedAssistantFamilyId) ?? {
@@ -112,27 +188,42 @@ export function RealChatPage() {
       replyToProactiveConversation(familyId, content),
     onSuccess: async () => {
       setAssistantReplyDraft("");
-      await queryClient.invalidateQueries({ queryKey: ["proactive-messages", selectedAssistantFamilyId] });
+      await queryClient.invalidateQueries({
+        queryKey: ["proactive-messages", selectedAssistantFamilyId],
+      });
       await queryClient.invalidateQueries({ queryKey: ["proactive-conversations"] });
     },
   });
 
+  // Assistant DM Realtime
   useEffect(() => {
     if (!supabase || !user?.id) return;
     const ch = supabase
       .channel(`assistant-dm-${user.id}`)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "assistant_conversations", filter: `user_id=eq.${user.id}` },
+        {
+          event: "*",
+          schema: "public",
+          table: "assistant_conversations",
+          filter: `user_id=eq.${user.id}`,
+        },
         () => queryClient.invalidateQueries({ queryKey: ["proactive-conversations"] }),
       )
       .on(
         "postgres_changes",
-        { event: "INSERT", schema: "public", table: "assistant_messages", filter: `user_id=eq.${user.id}` },
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "assistant_messages",
+          filter: `user_id=eq.${user.id}`,
+        },
         () => {
           queryClient.invalidateQueries({ queryKey: ["proactive-conversations"] });
           if (selectedAssistantFamilyId) {
-            queryClient.invalidateQueries({ queryKey: ["proactive-messages", selectedAssistantFamilyId] });
+            queryClient.invalidateQueries({
+              queryKey: ["proactive-messages", selectedAssistantFamilyId],
+            });
           }
         },
       )
@@ -142,18 +233,14 @@ export function RealChatPage() {
     };
   }, [user?.id, selectedAssistantFamilyId, queryClient]);
 
-  const familiesQuery = useQuery({
-    queryKey: ["families"],
-    queryFn: listFamilies,
-  });
+  const conversations = useMemo(() => {
+    return [...(conversationsQuery.data ?? [])].sort((a, b) => {
+      const ta = a.last_message?.created_at ?? a.updated_at ?? a.created_at;
+      const tb = b.last_message?.created_at ?? b.updated_at ?? b.created_at;
+      return tb.localeCompare(ta);
+    });
+  }, [conversationsQuery.data]);
 
-  const profileQuery = useQuery({
-    queryKey: ["my-profile"],
-    queryFn: getMyProfile,
-  });
-  const preferredLanguage = profileQuery.data?.preferred_language || "en-IN";
-
-  const conversations = conversationsQuery.data ?? [];
   const activeConv: ConversationRecord | null =
     conversations.find((c) => c.id === selectedConvId) ?? conversations[0] ?? null;
 
@@ -164,22 +251,49 @@ export function RealChatPage() {
     }
   }, [initialConvParam, conversations]);
 
+  useEffect(() => {
+    setReplyingTo(null);
+    setActiveReactionMsgId(null);
+    setSendError(null);
+    setTypingUsers({});
+  }, [activeConv?.id]);
+
   const messagesQuery = useQuery({
     queryKey: ["real-messages", activeConv?.id],
-    queryFn: () => listConversationMessages(activeConv!.id),
+    queryFn: async () => {
+      const page = await listConversationMessages(activeConv!.id, PAGE_SIZE);
+      setHasMoreByConv((prev) => ({ ...prev, [activeConv!.id]: page.length >= PAGE_SIZE }));
+      return page;
+    },
     enabled: Boolean(activeConv?.id),
+    staleTime: 15_000,
   });
 
-  const messages = messagesQuery.data ?? [];
+  const messages = useMemo(() => {
+    if (!activeConv) return [];
+    const older = olderMessagesByConv[activeConv.id] ?? [];
+    const latest = messagesQuery.data ?? [];
+    const seen = new Set<string>();
+    const combined: MessageRecord[] = [];
+    for (const m of [...older, ...latest]) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        combined.push(m);
+      }
+    }
+    return combined;
+  }, [activeConv, olderMessagesByConv, messagesQuery.data]);
 
-  // Mark conversation as read when opened or when new messages arrive while viewing
+  // Mark conversation read when opened or new message arrives
   useEffect(() => {
     if (!activeConv?.id || messages.length === 0) return;
     const latest = messages[messages.length - 1];
-    if (activeConv.unread_count > 0 || latest.sender_id !== user?.id) {
+    if (activeConv.unread_count > 0 || (latest && latest.sender_id !== user?.id)) {
       markConversationRead(activeConv.id, latest.id)
         .then(() => {
-          queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
+          queryClient.setQueryData<ConversationRecord[]>(["real-conversations"], (old) =>
+            old?.map((c) => (c.id === activeConv.id ? { ...c, unread_count: 0 } : c)),
+          );
         })
         .catch(() => {
           // ignore transient read-receipt error
@@ -187,22 +301,23 @@ export function RealChatPage() {
     }
   }, [activeConv?.id, activeConv?.unread_count, messages.length, user?.id, queryClient]);
 
-  // Supabase Realtime subscription for incoming messages & read receipts
+  // Realtime sync + live typing indicator broadcast channel
   useEffect(() => {
     if (!supabase || !activeConv?.id) return;
+    const convId = activeConv.id;
 
     const channel = supabase
-      .channel(`conv-live-${activeConv.id}`)
+      .channel(`conv-live-${convId}`)
       .on(
         "postgres_changes",
         {
           event: "INSERT",
           schema: "public",
           table: "messages",
-          filter: `conversation_id=eq.${activeConv.id}`,
+          filter: `conversation_id=eq.${convId}`,
         },
         () => {
-          queryClient.invalidateQueries({ queryKey: ["real-messages", activeConv.id] });
+          queryClient.invalidateQueries({ queryKey: ["real-messages", convId] });
           queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
         },
       )
@@ -211,19 +326,51 @@ export function RealChatPage() {
         {
           event: "UPDATE",
           schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${convId}`,
+        },
+        () => {
+          queryClient.invalidateQueries({ queryKey: ["real-messages", convId] });
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
           table: "conversation_participants",
-          filter: `conversation_id=eq.${activeConv.id}`,
+          filter: `conversation_id=eq.${convId}`,
         },
         () => {
           queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
         },
       )
+      .on("broadcast", { event: "typing" }, ({ payload }) => {
+        const uid = typeof payload?.user_id === "string" ? payload.user_id : "";
+        const name = typeof payload?.name === "string" ? payload.name : "Someone";
+        if (!uid || uid === user?.id) return;
+        setTypingUsers((prev) => ({ ...prev, [uid]: name }));
+        if (typingTimersRef.current[uid]) {
+          window.clearTimeout(typingTimersRef.current[uid]);
+        }
+        typingTimersRef.current[uid] = window.setTimeout(() => {
+          setTypingUsers((prev) => {
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+          });
+        }, 3200);
+      })
       .subscribe();
 
+    typingChannelRef.current = channel;
     return () => {
+      typingChannelRef.current = null;
       supabase?.removeChannel(channel);
+      Object.values(typingTimersRef.current).forEach((t) => window.clearTimeout(t));
+      typingTimersRef.current = {};
     };
-  }, [activeConv?.id, queryClient]);
+  }, [activeConv?.id, user?.id, queryClient]);
 
   useEffect(() => {
     if (highlightMsgParam) {
@@ -234,55 +381,155 @@ export function RealChatPage() {
       }
     }
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeConv?.id, messages.length, highlightMsgParam]);
+  }, [activeConv?.id, messagesQuery.data?.length, highlightMsgParam]);
 
+  function broadcastTyping() {
+    if (!typingChannelRef.current || !user?.id) return;
+    const now = Date.now();
+    if (now - lastTypingBroadcastRef.current < 1600) return;
+    lastTypingBroadcastRef.current = now;
+    void typingChannelRef.current.send({
+      type: "broadcast",
+      event: "typing",
+      payload: { user_id: user.id, name: myDisplayName.split(" ")[0] },
+    });
+  }
+
+  async function handleLoadEarlier() {
+    if (!activeConv || loadingOlder || messages.length === 0) return;
+    setLoadingOlder(true);
+    try {
+      const oldest = messages[0];
+      const olderPage = await listConversationMessages(activeConv.id, PAGE_SIZE, oldest.created_at);
+      setHasMoreByConv((prev) => ({ ...prev, [activeConv.id]: olderPage.length >= PAGE_SIZE }));
+      setOlderMessagesByConv((prev) => ({
+        ...prev,
+        [activeConv.id]: [...olderPage, ...(prev[activeConv.id] ?? [])],
+      }));
+    } catch {
+      // keep existing messages intact
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
+  // Optimistic message sending with automatic rollback on failure
   const sendMutation = useMutation({
-    mutationFn: () =>
-      sendConversationMessage(activeConv!.id, {
-        content: draft.trim(),
-        attachment_url: pendingAttachment?.url ?? null,
-        attachment_type: pendingAttachment?.type ?? null,
-        attachment_name: pendingAttachment?.name ?? null,
+    mutationFn: (vars: {
+      convId: string;
+      content: string;
+      attachment_url?: string | null;
+      attachment_type?: "image" | "file" | null;
+      attachment_name?: string | null;
+      reply_to_message_id?: string | null;
+      tempId: string;
+    }) =>
+      sendConversationMessage(vars.convId, {
+        content: vars.content,
+        attachment_url: vars.attachment_url ?? null,
+        attachment_type: vars.attachment_type ?? null,
+        attachment_name: vars.attachment_name ?? null,
+        reply_to_message_id: vars.reply_to_message_id ?? null,
       }),
-    onSuccess: async () => {
+    onMutate: async (vars) => {
+      setSendError(null);
+      await queryClient.cancelQueries({ queryKey: ["real-messages", vars.convId] });
+      const previous = queryClient.getQueryData<MessageRecord[]>(["real-messages", vars.convId]) ?? [];
+      const optimistic: MessageRecord = {
+        id: vars.tempId,
+        conversation_id: vars.convId,
+        sender_id: user?.id ?? "me",
+        content: vars.content,
+        attachment_url: vars.attachment_url ?? null,
+        attachment_type: vars.attachment_type ?? null,
+        attachment_name: vars.attachment_name ?? null,
+        reply_to_message_id: vars.reply_to_message_id ?? null,
+        reply_to: replyingTo
+          ? {
+              id: replyingTo.id,
+              sender_id: replyingTo.sender_id,
+              sender_name: replyingTo.sender?.full_name || "Member",
+              content: replyingTo.content.slice(0, 140),
+              attachment_type: replyingTo.attachment_type ?? null,
+            }
+          : null,
+        reactions: {},
+        created_at: new Date().toISOString(),
+        sender: { id: user?.id ?? "me", full_name: myDisplayName },
+      };
+      queryClient.setQueryData<MessageRecord[]>(["real-messages", vars.convId], [
+        ...previous,
+        optimistic,
+      ]);
       setDraft("");
       setPendingAttachment(null);
       setTranscribedBanner(null);
-      await queryClient.invalidateQueries({ queryKey: ["real-messages", activeConv?.id] });
-      await queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
+      setReplyingTo(null);
+      return { previous, convId: vars.convId };
     },
-  });
-
-  const firstFamilyId = (familiesQuery.data ?? [])[0]?.id ?? "";
-  const membersForNewQuery = useQuery({
-    queryKey: ["family-members", selectedFamilyForGroup || firstFamilyId],
-    queryFn: () => listFamilyMembers(selectedFamilyForGroup || firstFamilyId),
-    enabled: showNewModal && Boolean(selectedFamilyForGroup || firstFamilyId),
-  });
-
-  const createConvMutation = useMutation({
-    mutationFn: async () => {
-      if (newConvKind === "direct") {
-        return createConversation({
-          kind: "direct",
-          participant_ids: [selectedPeerId],
-        });
-      }
-      const famId = selectedFamilyForGroup || firstFamilyId;
-      const memberIds = (membersForNewQuery.data ?? []).map((m) => m.user_id);
-      return createConversation({
-        kind: "group",
-        title: newGroupTitle.trim(),
-        family_id: famId || null,
-        participant_ids: memberIds,
+    onSuccess: (saved, vars) => {
+      queryClient.setQueryData<MessageRecord[]>(["real-messages", vars.convId], (curr) => {
+        const list = curr ?? [];
+        return list.map((m) => (m.id === vars.tempId ? saved : m));
       });
+      void queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
     },
-    onSuccess: async (created) => {
-      setShowNewModal(false);
-      setNewGroupTitle("");
-      setSelectedPeerId("");
+    onError: (err, vars, context) => {
+      if (context) {
+        queryClient.setQueryData(["real-messages", context.convId], context.previous);
+      }
+      setDraft(vars.content);
+      setSendError(err instanceof Error ? err.message : "Could not send message. Please retry.");
+    },
+  });
+
+  const reactionMutation = useMutation({
+    mutationFn: ({ convId, messageId, emoji }: { convId: string; messageId: string; emoji: string }) =>
+      toggleMessageReaction(convId, messageId, emoji),
+    onMutate: async ({ convId, messageId, emoji }) => {
+      setActiveReactionMsgId(null);
+      const previous = queryClient.getQueryData<MessageRecord[]>(["real-messages", convId]);
+      if (previous && user?.id) {
+        queryClient.setQueryData<MessageRecord[]>(
+          ["real-messages", convId],
+          previous.map((m) => {
+            if (m.id !== messageId) return m;
+            const nextReactions: Record<string, string[]> = { ...(m.reactions ?? {}) };
+            const list = nextReactions[emoji] ?? [];
+            if (list.includes(user.id)) {
+              const filtered = list.filter((id) => id !== user.id);
+              if (filtered.length > 0) nextReactions[emoji] = filtered;
+              else delete nextReactions[emoji];
+            } else {
+              nextReactions[emoji] = [...list, user.id];
+            }
+            return { ...m, reactions: nextReactions };
+          }),
+        );
+      }
+      return { previous, convId };
+    },
+    onSuccess: (res, vars) => {
+      queryClient.setQueryData<MessageRecord[]>(["real-messages", vars.convId], (curr) =>
+        curr?.map((m) => (m.id === res.message_id ? { ...m, reactions: res.reactions } : m)),
+      );
+    },
+    onError: (err, _vars, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(["real-messages", context.convId], context.previous);
+      }
+      setSendError(err instanceof Error ? err.message : "Could not save reaction.");
+    },
+  });
+
+  const startDirectFromSearchMutation = useMutation({
+    mutationFn: (peerId: string) =>
+      createConversation({ kind: "direct", participant_ids: [peerId] }),
+    onSuccess: async (conv) => {
+      setSearchQuery("");
       await queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
-      setSelectedConvId(created.id);
+      setSelectedAssistantFamilyId(null);
+      setSelectedConvId(conv.id);
       setMobileShowThread(true);
     },
   });
@@ -319,50 +566,45 @@ export function RealChatPage() {
   function handleSendSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeConv || (!draft.trim() && !pendingAttachment)) return;
-    sendMutation.mutate();
+    sendMutation.mutate({
+      convId: activeConv.id,
+      content: draft.trim(),
+      attachment_url: pendingAttachment?.url ?? null,
+      attachment_type: pendingAttachment?.type ?? null,
+      attachment_name: pendingAttachment?.name ?? null,
+      reply_to_message_id: replyingTo?.id ?? null,
+      tempId: `temp-${Date.now()}`,
+    });
   }
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const visibleMessages = normalizedQuery
-    ? messages.filter(
-        (m) =>
-          m.content.toLowerCase().includes(normalizedQuery) ||
-          (m.sender?.full_name ?? "").toLowerCase().includes(normalizedQuery),
-      )
-    : messages;
 
-  const filteredConversations = conversations.filter((c) => {
-    if (chatFilter === "unread") return c.unread_count > 0;
-    if (chatFilter === "group") return c.kind === "group";
-    if (chatFilter === "direct") return c.kind === "direct";
-    return true;
-  });
-  const groupConversations = filteredConversations.filter((c) => c.kind === "group");
-  const directConversations = filteredConversations.filter((c) => c.kind === "direct");
-
-  async function handleLookupUser() {
-    const trimmed = lookupInput.trim();
-    if (!trimmed) {
-      setLookupError("Please enter a MyFamily User ID or username.");
-      return;
-    }
-    setLookupLoading(true);
-    setLookupError(null);
-    setLookupResult(null);
-    try {
-      const res = await lookupUserById(trimmed);
-      setLookupResult(res);
-      if (!res.is_self) {
-        setSelectedPeerId(res.id);
+  const filteredConversations = useMemo(() => {
+    return conversations.filter((c) => {
+      if (chatFilter === "unread" && c.unread_count <= 0) return false;
+      if (chatFilter === "group" && c.kind !== "group") return false;
+      if (chatFilter === "direct" && c.kind !== "direct") return false;
+      if (normalizedQuery) {
+        const inTitle = c.title.toLowerCase().includes(normalizedQuery);
+        const inLast = (c.last_message?.content ?? "").toLowerCase().includes(normalizedQuery);
+        const inMember = c.participants.some((p) =>
+          `${p.full_name} ${p.username ?? ""}`.toLowerCase().includes(normalizedQuery),
+        );
+        return inTitle || inLast || inMember;
       }
-    } catch (err) {
-      setLookupError(err instanceof Error ? err.message : "Could not find user.");
-    } finally {
-      setLookupLoading(false);
-    }
-  }
+      return true;
+    });
+  }, [conversations, chatFilter, normalizedQuery]);
 
-  // Compute real read receipts for the latest message sent by current user
+  const matchingContacts = useMemo(() => {
+    if (!normalizedQuery) return [];
+    return (contactsQuery.data ?? []).filter((c) =>
+      `${c.full_name} ${c.username ?? ""}`.toLowerCase().includes(normalizedQuery),
+    );
+  }, [contactsQuery.data, normalizedQuery]);
+
+  const typingNames = Object.values(typingUsers);
+
   const myLastMsg = [...messages].reverse().find((m) => m.sender_id === user?.id);
   const readByOthers =
     myLastMsg && activeConv
@@ -372,27 +614,40 @@ export function RealChatPage() {
       : [];
 
   return (
-    <div className="chat-workspace">
+    <div className="chat-workspace mf-chat-v2">
       <aside className={`chat-sidebar-pane ${mobileShowThread ? "chat-pane-hidden-mobile" : ""}`}>
         <div className="chat-sidebar-head">
-          <div>
-            <h2>Messages</h2>
-            <small>Simple, private family &amp; direct chats</small>
-          </div>
+          <h2>Messages</h2>
           <button
             type="button"
-            className="button button-dark"
-            style={{ minHeight: 34, padding: "0 12px", fontSize: 11.5 }}
+            className="mf-icon-fab"
             aria-label="New chat"
-            onClick={() => {
-              setLookupInput("");
-              setLookupResult(null);
-              setLookupError(null);
-              setShowNewModal(true);
-            }}
+            title="New chat"
+            onClick={() => setShowNewModal(true)}
           >
-            <Plus size={15} /> New Chat
+            <Plus size={18} />
           </button>
+        </div>
+
+        <div className="chat-search-box mf-sidebar-search">
+          <Search size={15} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search chats or contacts..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search chats or contacts"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              className="chat-search-clear"
+              aria-label="Clear search"
+              onClick={() => setSearchQuery("")}
+            >
+              <X size={13} />
+            </button>
+          )}
         </div>
 
         <div className="chat-filter-pills" role="tablist" aria-label="Filter conversations">
@@ -402,103 +657,142 @@ export function RealChatPage() {
               type="button"
               role="tab"
               aria-selected={chatFilter === tab}
-              className={`question-chip ${chatFilter === tab ? "discovery-chip-active" : ""}`}
+              className={`mf-filter-chip ${chatFilter === tab ? "is-active" : ""}`}
               onClick={() => setChatFilter(tab)}
             >
-              {tab === "all" ? "All" : tab === "unread" ? "Unread" : tab === "group" ? "Groups" : "Direct"}
+              {tab === "all"
+                ? "All"
+                : tab === "unread"
+                  ? "Unread"
+                  : tab === "group"
+                    ? "Groups"
+                    : "Direct"}
             </button>
           ))}
         </div>
 
-        <div className="chat-search-box">
-          <Search size={15} />
-          <input
-            type="search"
-            placeholder="Search messages..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Search messages"
-          />
-          {searchQuery && (
-            <button type="button" className="chat-search-clear" onClick={() => setSearchQuery("")}>
-              <X size={13} />
-            </button>
-          )}
-        </div>
-
         <div className="chat-list-scroll">
           {conversationsQuery.isPending ? (
-            <div className="status-banner status-info" style={{ margin: 10 }}>
-              <Loader2 size={14} className="spin" /> Loading chats...
-            </div>
+            <ChatListSkeleton rows={6} />
           ) : conversationsQuery.isError ? (
-            <div className="status-banner status-error" style={{ margin: 10 }}>
+            <div className="status-banner status-error" style={{ margin: 12 }}>
               {conversationsQuery.error instanceof Error
                 ? conversationsQuery.error.message
                 : "Could not load conversations."}
             </div>
-          ) : conversations.length === 0 && proactiveConversations.length === 0 ? (
-            <div className="chat-empty-state" style={{ padding: 24 }}>
-              <MessageCircle size={22} />
-              <p>No conversations yet. Start a group or direct message.</p>
-            </div>
           ) : (
             <>
-              {proactiveConversations.length > 0 && (
+              {!normalizedQuery && proactiveConversations.length > 0 && (
                 <>
-                  <div className="chat-section-label">MYFAMILY COMPANION</div>
+                  <div className="chat-section-label">COMPANION</div>
                   {proactiveConversations.map((ac) => (
                     <button
                       key={ac.id}
                       type="button"
-                      className={`conversation-item ${selectedAssistantFamilyId === ac.family_id ? "conversation-active" : ""}`}
+                      className={`mf-conv-row ${selectedAssistantFamilyId === ac.family_id ? "is-active" : ""}`}
                       onClick={() => {
                         setSelectedAssistantFamilyId(ac.family_id);
                         setMobileShowThread(true);
                       }}
                     >
-                      <div className="conversation-icon conversation-family">
-                        <Sparkles size={16} />
-                      </div>
-                      <div className="conversation-copy">
-                        <div className="conversation-top">
-                          <strong>MyFamily Assistant · {ac.family_name}</strong>
-                          {ac.unread_count > 0 && <span className="unread-pill">{ac.unread_count}</span>}
-                        </div>
-                        <span>{ac.last_message_preview || "Proactive companion check-ins"}</span>
-                      </div>
+                      <span className="mf-conv-avatar is-ai" aria-hidden="true">
+                        <Sparkles size={17} />
+                      </span>
+                      <span className="mf-conv-copy">
+                        <span className="mf-conv-top">
+                          <strong>Assistant · {ac.family_name}</strong>
+                          <time>{formatSmartTime(ac.last_message_at)}</time>
+                        </span>
+                        <span className="mf-conv-bottom">
+                          <span className="mf-conv-preview">
+                            {ac.last_message_preview || "Personal check-ins"}
+                          </span>
+                          {ac.unread_count > 0 && (
+                            <span className="mf-unread-badge">{ac.unread_count}</span>
+                          )}
+                        </span>
+                      </span>
                     </button>
                   ))}
                 </>
               )}
 
-              <div className="chat-section-label">GROUP CHATS</div>
-              {groupConversations.map((conv) => (
-                <RealConvItem
-                  key={conv.id}
-                  conv={conv}
-                  active={!selectedAssistantFamilyId && conv.id === activeConv?.id}
-                  onClick={() => {
-                    setSelectedAssistantFamilyId(null);
-                    setSelectedConvId(conv.id);
-                    setMobileShowThread(true);
-                  }}
-                />
-              ))}
+              {filteredConversations.length > 0 && (
+                <>
+                  <div className="chat-section-label">
+                    {normalizedQuery ? "CHATS" : "RECENT"}
+                  </div>
+                  {filteredConversations.map((conv) => (
+                    <RealConvItem
+                      key={conv.id}
+                      conv={conv}
+                      currentUserId={user?.id}
+                      active={!selectedAssistantFamilyId && conv.id === activeConv?.id}
+                      onClick={() => {
+                        setSelectedAssistantFamilyId(null);
+                        setSelectedConvId(conv.id);
+                        setMobileShowThread(true);
+                      }}
+                    />
+                  ))}
+                </>
+              )}
 
-              <div className="chat-section-label">DIRECT MESSAGES</div>
-              {directConversations.map((conv) => (
-                <RealConvItem
-                  key={conv.id}
-                  conv={conv}
-                  active={!selectedAssistantFamilyId && conv.id === activeConv?.id}
-                  onClick={() => {
-                    setSelectedAssistantFamilyId(null);
-                    setSelectedConvId(conv.id);
-                    setMobileShowThread(true);
-                  }}
-                />
-              ))}
+              {normalizedQuery && matchingContacts.length > 0 && (
+                <>
+                  <div className="chat-section-label">CONTACTS</div>
+                  {matchingContacts.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="mf-conv-row"
+                      disabled={startDirectFromSearchMutation.isPending}
+                      onClick={() => startDirectFromSearchMutation.mutate(c.id)}
+                    >
+                      <span
+                        className="mf-conv-avatar"
+                        style={{ background: senderTone(c.id) }}
+                        aria-hidden="true"
+                      >
+                        {getInitials(c.full_name)}
+                      </span>
+                      <span className="mf-conv-copy">
+                        <span className="mf-conv-top">
+                          <strong>{c.full_name}</strong>
+                          <span className="mf-picker-tap-hint">Message</span>
+                        </span>
+                        <span className="mf-conv-preview">
+                          {c.username ? `@${c.username}` : c.groups.map((g) => g.name).join(", ")}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )}
+
+              {filteredConversations.length === 0 &&
+                matchingContacts.length === 0 &&
+                (normalizedQuery || proactiveConversations.length === 0) && (
+                  <div className="mf-empty-panel">
+                    <MessageCircle size={26} aria-hidden="true" />
+                    <p>
+                      {normalizedQuery
+                        ? `No chats or contacts match "${searchQuery.trim()}".`
+                        : chatFilter === "unread"
+                          ? "You're all caught up — no unread chats."
+                          : "No conversations yet. Tap + to start chatting."}
+                    </p>
+                    {!normalizedQuery && chatFilter === "all" && (
+                      <button
+                        type="button"
+                        className="button button-dark"
+                        onClick={() => setShowNewModal(true)}
+                      >
+                        <Plus size={15} /> Start a chat
+                      </button>
+                    )}
+                  </div>
+                )}
             </>
           )}
         </div>
@@ -507,52 +801,52 @@ export function RealChatPage() {
       <section className={`chat-thread-pane ${!mobileShowThread ? "chat-pane-hidden-mobile" : ""}`}>
         {selectedAssistantFamilyId && activeAssistantConv ? (
           <>
-            <header className="chat-thread-header">
+            <header className="chat-thread-header mf-thread-header">
               <button
                 type="button"
                 className="icon-button chat-back-mobile"
                 aria-label="Back to conversations"
                 onClick={() => setMobileShowThread(false)}
               >
-                <ArrowLeft size={18} />
+                <ArrowLeft size={19} />
               </button>
-              <div className="conversation-icon conversation-family">
-                <Sparkles size={18} />
-              </div>
+              <span className="mf-conv-avatar is-ai" aria-hidden="true">
+                <Sparkles size={17} />
+              </span>
               <div className="chat-thread-title">
                 <strong>MyFamily Assistant · {activeAssistantConv.family_name}</strong>
-                <span>Proactive AI Companion · Direct conversation</span>
+                <span>Personal check-ins</span>
               </div>
               <Link to="/assistant" className="button button-outline chat-catchup-btn">
                 Open Studio
               </Link>
             </header>
 
-            <div className="chat-messages-scroll">
+            <div className="chat-messages-scroll mf-messages-bg">
               {assistantMsgsQuery.isPending ? (
-                <div className="status-banner status-info">
-                  <Loader2 size={14} className="spin" /> Loading assistant messages...
-                </div>
+                <MessageListSkeleton rows={4} />
               ) : (assistantMsgsQuery.data ?? []).length === 0 ? (
-                <div className="chat-empty-state">
-                  <Sparkles size={24} />
-                  <p>No proactive messages yet. Say hello or enable proactive check-ins in Assistant Preferences!</p>
+                <div className="mf-empty-panel">
+                  <Sparkles size={26} />
+                  <p>Say hello or turn on proactive check-ins in Assistant Preferences.</p>
                 </div>
               ) : (
                 (assistantMsgsQuery.data ?? []).map((m) => (
                   <div
                     key={m.id}
-                    className={`message-bubble-row ${m.sender_type === "user" ? "message-mine" : "message-theirs"}`}
+                    className={`chat-bubble-row ${m.sender_type === "user" ? "chat-bubble-mine" : ""}`}
                   >
-                    <div className="message-bubble">
-                      <div className="message-meta">
-                        <strong>{m.sender_name}</strong>
-                        <small>{m.delivery_status}</small>
-                      </div>
-                      <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{m.content}</p>
+                    <div
+                      className={`mf-bubble ${m.sender_type === "user" ? "mf-bubble-out" : "mf-bubble-in"}`}
+                    >
+                      <p className="chat-message-text">{m.content}</p>
                       {m.action_target && (
                         <div style={{ marginTop: 8 }}>
-                          <Link to={m.action_target} className="button button-dark" style={{ minHeight: 30, fontSize: 11.5 }}>
+                          <Link
+                            to={m.action_target}
+                            className="button button-dark"
+                            style={{ minHeight: 30, fontSize: 12 }}
+                          >
                             Open Experience →
                           </Link>
                         </div>
@@ -570,11 +864,19 @@ export function RealChatPage() {
                               style={{ minHeight: 28, fontSize: 11, padding: "0 10px" }}
                               onClick={async () => {
                                 try {
-                                  const res = await shareExperienceToGroup(selectedAssistantFamilyId, m.content);
-                                  setSharedMsgIds((prev) => ({ ...prev, [m.id]: res.conversation_title }));
-                                  queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
+                                  const res = await shareExperienceToGroup(
+                                    selectedAssistantFamilyId,
+                                    m.content,
+                                  );
+                                  setSharedMsgIds((prev) => ({
+                                    ...prev,
+                                    [m.id]: res.conversation_title,
+                                  }));
+                                  queryClient.invalidateQueries({
+                                    queryKey: ["real-conversations"],
+                                  });
                                 } catch {
-                                  // ignore transient error
+                                  setSendError("Could not share to family group.");
                                 }
                               }}
                             >
@@ -590,7 +892,7 @@ export function RealChatPage() {
             </div>
 
             <form
-              className="chat-composer"
+              className="chat-composer mf-composer"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!assistantReplyDraft.trim() || replyAssistantMutation.isPending) return;
@@ -603,77 +905,121 @@ export function RealChatPage() {
               <input
                 type="text"
                 className="chat-composer-input"
-                placeholder="Reply to MyFamily Assistant (e.g. Yes, Another one, Not today)..."
+                placeholder="Reply to Assistant..."
                 value={assistantReplyDraft}
                 onChange={(e) => setAssistantReplyDraft(e.target.value)}
                 disabled={replyAssistantMutation.isPending}
               />
               <button
                 type="submit"
-                className="button button-dark chat-send-btn"
+                className="mf-send-fab"
+                aria-label="Reply"
                 disabled={replyAssistantMutation.isPending || !assistantReplyDraft.trim()}
               >
-                {replyAssistantMutation.isPending ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
-                <span>Reply</span>
+                {replyAssistantMutation.isPending ? (
+                  <Loader2 size={16} className="spin" />
+                ) : (
+                  <Send size={16} />
+                )}
               </button>
             </form>
           </>
         ) : !activeConv ? (
-          <div className="chat-empty-state">
-            <MessageCircle size={28} />
-            <p>Select a conversation or start a new chat.</p>
+          <div className="mf-empty-panel mf-empty-thread">
+            <div className="mf-empty-icon">
+              <MessageCircle size={30} />
+            </div>
+            <h3>Your messages</h3>
+            <p>Select a conversation on the left or start a new chat with family and friends.</p>
+            <button
+              type="button"
+              className="button button-dark"
+              onClick={() => setShowNewModal(true)}
+            >
+              <Plus size={15} /> New Chat
+            </button>
           </div>
         ) : (
           <>
-            <header className="chat-thread-header">
+            <header className="chat-thread-header mf-thread-header">
               <button
                 type="button"
                 className="icon-button chat-back-mobile"
                 aria-label="Back to conversations"
                 onClick={() => setMobileShowThread(false)}
               >
-                <ArrowLeft size={18} />
+                <ArrowLeft size={19} />
               </button>
-              <div className={`conversation-icon ${activeConv.kind === "group" ? "conversation-family" : "conversation-parents"}`}>
-                {activeConv.kind === "group" ? <UsersRound size={18} /> : <Heart size={17} />}
-              </div>
+              <span
+                className={`mf-conv-avatar ${activeConv.kind === "group" ? "is-group" : ""}`}
+                style={
+                  activeConv.kind === "direct"
+                    ? { background: senderTone(activeConv.id) }
+                    : undefined
+                }
+                aria-hidden="true"
+              >
+                {activeConv.kind === "group" ? (
+                  <UsersRound size={17} />
+                ) : (
+                  getInitials(activeConv.title)
+                )}
+              </span>
               <div className="chat-thread-title">
                 <strong>{activeConv.title}</strong>
                 <span>
-                  {activeConv.participants.length} participants · Live sync
+                  {typingNames.length > 0
+                    ? `${typingNames.join(", ")} ${typingNames.length === 1 ? "is" : "are"} typing...`
+                    : activeConv.kind === "group"
+                      ? `${activeConv.participants.length} members`
+                      : "Direct chat"}
                 </span>
               </div>
               <Link
                 to={`/catch-up?conv=${encodeURIComponent(activeConv.id)}`}
                 className="button button-outline chat-catchup-btn"
               >
-                <Sparkles size={14} /> Catch-Up AI
+                <Sparkles size={14} /> Catch-Up
               </Link>
             </header>
 
-            <div className="chat-messages-scroll">
-              {messagesQuery.isPending ? (
-                <div className="status-banner status-info">
-                  <Loader2 size={15} className="spin" /> Loading messages...
+            <div className="chat-messages-scroll mf-messages-bg">
+              {hasMoreByConv[activeConv.id] && (
+                <div className="mf-load-older-wrap">
+                  <button
+                    type="button"
+                    className="mf-load-older-btn"
+                    disabled={loadingOlder}
+                    onClick={() => void handleLoadEarlier()}
+                  >
+                    {loadingOlder ? (
+                      <Loader2 size={13} className="spin" />
+                    ) : (
+                      <ChevronUp size={14} />
+                    )}
+                    Load earlier messages
+                  </button>
                 </div>
-              ) : visibleMessages.length === 0 ? (
-                <div className="chat-empty-state">
-                  <MessageCircle size={24} />
-                  <p>No messages yet. Say hello!</p>
+              )}
+
+              {messagesQuery.isPending ? (
+                <MessageListSkeleton rows={6} />
+              ) : messages.length === 0 ? (
+                <div className="mf-empty-panel">
+                  <MessageCircle size={26} />
+                  <p>No messages yet. Say hello to start the conversation!</p>
                 </div>
               ) : (
-                visibleMessages.map((msg: MessageRecord, idx: number) => {
+                messages.map((msg: MessageRecord, idx: number) => {
                   const isMine = msg.sender_id === user?.id;
                   const senderName = msg.sender?.full_name || "Member";
-                  const initials = senderName
-                    .split(" ")
-                    .map((p) => p[0])
-                    .join("")
-                    .slice(0, 2)
-                    .toUpperCase();
+                  const showSenderHeader =
+                    !isMine &&
+                    activeConv.kind === "group" &&
+                    (idx === 0 || messages[idx - 1].sender_id !== msg.sender_id);
 
                   const msgDate = new Date(msg.created_at);
-                  const prevDate = idx > 0 ? new Date(visibleMessages[idx - 1].created_at) : null;
+                  const prevDate = idx > 0 ? new Date(messages[idx - 1].created_at) : null;
                   const showDateSep =
                     !prevDate || msgDate.toDateString() !== prevDate.toDateString();
                   const todayStr = new Date().toDateString();
@@ -684,7 +1030,16 @@ export function RealChatPage() {
                       ? "Today"
                       : msgDate.toDateString() === yest.toDateString()
                         ? "Yesterday"
-                        : msgDate.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+                        : msgDate.toLocaleDateString([], {
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                          });
+
+                  const reactionEntries = Object.entries(msg.reactions ?? {}).filter(
+                    ([, users]) => Array.isArray(users) && users.length > 0,
+                  );
+                  const isOptimistic = msg.id.startsWith("temp-");
 
                   return (
                     <div
@@ -697,61 +1052,165 @@ export function RealChatPage() {
                           <span>{dateLabel}</span>
                         </div>
                       )}
-                      <div className={`chat-bubble-row ${isMine ? "chat-bubble-mine" : ""}`}>
-                        {!isMine && (
-                          <span className="avatar avatar-green" title={senderName}>
-                            {initials}
-                          </span>
-                        )}
-                        <div className={`chat-bubble ${isMine ? "chat-bubble-out" : "chat-bubble-in"}`}>
-                          {!isMine && <div className="chat-sender-name">{senderName}</div>}
 
-                          {msg.attachment_type === "image" && msg.attachment_url && (
-                            <div className="chat-image-wrap">
-                              <img src={msg.attachment_url} alt={msg.attachment_name || "Shared image"} />
-                            </div>
-                          )}
+                      <div className={`mf-bubble-row ${isMine ? "is-mine" : ""}`}>
+                        <div className="mf-bubble-group">
+                          <div
+                            className={`mf-bubble ${isMine ? "mf-bubble-out" : "mf-bubble-in"} ${isOptimistic ? "is-pending" : ""}`}
+                          >
+                            {showSenderHeader && (
+                              <div
+                                className="mf-bubble-sender"
+                                style={{ color: senderTone(msg.sender_id) }}
+                              >
+                                {senderName}
+                              </div>
+                            )}
 
-                          {msg.attachment_type === "file" && msg.attachment_name && (
-                            <div className="muted-copy" style={{ marginBottom: 4 }}>
-                              Attachment: {msg.attachment_name}
-                            </div>
-                          )}
+                            {msg.reply_to && (
+                              <button
+                                type="button"
+                                className="mf-reply-quote"
+                                onClick={() => {
+                                  const el = document.getElementById(`real-msg-${msg.reply_to!.id}`);
+                                  el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                }}
+                              >
+                                <strong>{msg.reply_to.sender_name}</strong>
+                                <span>
+                                  {msg.reply_to.content ||
+                                    (msg.reply_to.attachment_type
+                                      ? `[${msg.reply_to.attachment_type}]`
+                                      : "Message")}
+                                </span>
+                              </button>
+                            )}
 
-                          {msg.content && <p className="chat-message-text">{msg.content}</p>}
-
-                          <div className="chat-bubble-footer">
-                            {msg.content && (
-                              <div className="msg-action-group">
-                                <MessageListenButton messageId={msg.id} text={msg.content} />
-                                <MessageTranslateControl
-                                  messageId={msg.id}
-                                  targetLanguage={preferredLanguage}
+                            {msg.attachment_type === "image" && msg.attachment_url && (
+                              <div className="chat-image-wrap">
+                                <img
+                                  src={msg.attachment_url}
+                                  alt={msg.attachment_name || "Shared image"}
                                 />
                               </div>
                             )}
-                            <div className="chat-message-time">
-                            {new Date(msg.created_at).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                            {isMine && myLastMsg?.id === msg.id && (
-                              <span
-                                className="read-receipt-inline"
-                                title={
-                                  readByOthers.length > 0
-                                    ? `Read by ${readByOthers.map((r) => r.full_name).join(", ")}`
-                                    : "Delivered"
-                                }
-                              >
-                                <CheckCheck size={12} />
-                                {readByOthers.length > 0
-                                  ? ` Read by ${readByOthers.length}`
-                                  : " Sent"}
-                              </span>
+
+                            {msg.attachment_type === "file" && msg.attachment_name && (
+                              <div className="mf-file-chip">{msg.attachment_name}</div>
                             )}
+
+                            {msg.content && <p className="chat-message-text">{msg.content}</p>}
+
+                            <div className="mf-bubble-meta">
+                              {msg.content && !isOptimistic && (
+                                <span className="msg-action-group">
+                                  <MessageListenButton messageId={msg.id} text={msg.content} />
+                                  <MessageTranslateControl
+                                    messageId={msg.id}
+                                    targetLanguage={preferredLanguage}
+                                  />
+                                </span>
+                              )}
+                              <span className="mf-time-status">
+                                {new Date(msg.created_at).toLocaleTimeString([], {
+                                  hour: "numeric",
+                                  minute: "2-digit",
+                                })}
+                                {isMine &&
+                                  (isOptimistic ? (
+                                    <Check size={12} className="mf-tick" />
+                                  ) : readByOthers.length > 0 && myLastMsg?.id === msg.id ? (
+                                    <CheckCheck
+                                      size={13}
+                                      className="mf-tick is-read"
+                                      aria-label={`Read by ${readByOthers.map((r) => r.full_name).join(", ")}`}
+                                    />
+                                  ) : (
+                                    <CheckCheck size={13} className="mf-tick" aria-label="Delivered" />
+                                  ))}
+                              </span>
                             </div>
                           </div>
+
+                          {!isOptimistic && (
+                            <div className={`mf-msg-quick-actions ${isMine ? "is-mine" : ""}`}>
+                              <button
+                                type="button"
+                                className="mf-micro-btn"
+                                aria-label="Reply to message"
+                                title="Reply"
+                                onClick={() => {
+                                  setReplyingTo(msg);
+                                  composerRef.current?.focus();
+                                }}
+                              >
+                                <Reply size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="mf-micro-btn"
+                                aria-label="React with emoji"
+                                title="React"
+                                onClick={() =>
+                                  setActiveReactionMsgId((curr) =>
+                                    curr === msg.id ? null : msg.id,
+                                  )
+                                }
+                              >
+                                <Smile size={13} />
+                              </button>
+                            </div>
+                          )}
+
+                          {activeReactionMsgId === msg.id && (
+                            <div
+                              className={`mf-reaction-tray ${isMine ? "is-mine" : ""}`}
+                              role="group"
+                              aria-label="Choose a reaction"
+                            >
+                              {QUICK_REACTIONS.map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  className="mf-reaction-pick"
+                                  onClick={() =>
+                                    reactionMutation.mutate({
+                                      convId: activeConv.id,
+                                      messageId: msg.id,
+                                      emoji,
+                                    })
+                                  }
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {reactionEntries.length > 0 && (
+                            <div className={`mf-reaction-pills ${isMine ? "is-mine" : ""}`}>
+                              {reactionEntries.map(([emoji, users]) => {
+                                const mine = Boolean(user?.id && users.includes(user.id));
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    className={`mf-reaction-pill ${mine ? "is-mine" : ""}`}
+                                    onClick={() =>
+                                      reactionMutation.mutate({
+                                        convId: activeConv.id,
+                                        messageId: msg.id,
+                                        emoji,
+                                      })
+                                    }
+                                  >
+                                    <span>{emoji}</span>
+                                    <span>{users.length}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -760,6 +1219,38 @@ export function RealChatPage() {
               )}
               <div ref={messagesEndRef} />
             </div>
+
+            {sendError && (
+              <div className="status-banner status-error" role="alert" style={{ margin: "0 12px 6px" }}>
+                <span>{sendError}</span>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Dismiss error"
+                  onClick={() => setSendError(null)}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
+            {replyingTo && (
+              <div className="mf-reply-bar">
+                <Reply size={14} aria-hidden="true" />
+                <div className="mf-reply-bar-copy">
+                  <strong>Replying to {replyingTo.sender?.full_name || "Member"}</strong>
+                  <span>{replyingTo.content || "Attachment"}</span>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Cancel reply"
+                  onClick={() => setReplyingTo(null)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            )}
 
             {pendingAttachment && (
               <div className="chat-pending-attachment">
@@ -770,6 +1261,7 @@ export function RealChatPage() {
                 <button
                   type="button"
                   className="icon-button"
+                  aria-label="Remove attachment"
                   onClick={() => setPendingAttachment(null)}
                 >
                   <X size={15} />
@@ -782,7 +1274,7 @@ export function RealChatPage() {
                 <span>
                   Voice transcribed
                   {transcribedBanner.language ? ` (${transcribedBanner.language})` : ""} — edit
-                  below before sending.
+                  before sending.
                 </span>
                 <button
                   type="button"
@@ -794,7 +1286,7 @@ export function RealChatPage() {
               </div>
             )}
 
-            <form className="chat-composer" onSubmit={handleSendSubmit}>
+            <form className="chat-composer mf-composer" onSubmit={handleSendSubmit}>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -813,26 +1305,26 @@ export function RealChatPage() {
               </button>
 
               <input
+                ref={composerRef}
                 type="text"
                 className="chat-composer-input"
                 placeholder={`Message ${activeConv.title}...`}
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                disabled={sendMutation.isPending}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  if (e.target.value.trim()) broadcastTyping();
+                }}
               />
 
-              <VoiceMicRecorder
-                disabled={sendMutation.isPending}
-                onTranscribed={handleTranscribed}
-              />
+              <VoiceMicRecorder onTranscribed={handleTranscribed} />
 
               <button
                 type="submit"
-                className="button button-dark chat-send-btn"
-                disabled={sendMutation.isPending || (!draft.trim() && !pendingAttachment)}
+                className="mf-send-fab"
+                aria-label="Send"
+                disabled={!draft.trim() && !pendingAttachment}
               >
-                {sendMutation.isPending ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
-                <span>Send</span>
+                <Send size={16} />
               </button>
             </form>
           </>
@@ -840,136 +1332,16 @@ export function RealChatPage() {
       </section>
 
       {showNewModal && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="New conversation">
-          <div className="panel modal-card">
-            <div className="panel-heading">
-              <div><h3>Start a conversation</h3></div>
-              <button type="button" className="icon-button" onClick={() => setShowNewModal(false)}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="auth-form" style={{ marginTop: 12 }}>
-              <label className="field">
-                <span>Type</span>
-                <select
-                  value={newConvKind}
-                  onChange={(e) => setNewConvKind(e.target.value as "direct" | "group")}
-                >
-                  <option value="direct">Direct Message (1:1)</option>
-                  <option value="group">Group Chat</option>
-                </select>
-              </label>
-
-              <label className="field">
-                <span>From space</span>
-                <select
-                  value={selectedFamilyForGroup || firstFamilyId}
-                  onChange={(e) => setSelectedFamilyForGroup(e.target.value)}
-                >
-                  {(familiesQuery.data ?? []).map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name} ({f.kind ?? "family"})
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {newConvKind === "direct" ? (
-                <>
-                  <div className="field">
-                    <span>Find person by MyFamily User ID or username</span>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <input
-                        type="text"
-                        aria-label="Search by User ID"
-                        placeholder="Paste User ID or @username..."
-                        value={lookupInput}
-                        onChange={(e) => setLookupInput(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="button button-outline"
-                        disabled={lookupLoading}
-                        onClick={handleLookupUser}
-                      >
-                        {lookupLoading ? <Loader2 size={14} className="spin" /> : "Find"}
-                      </button>
-                    </div>
-                  </div>
-
-                  {lookupError && (
-                    <div className="status-banner status-error" role="alert">
-                      {lookupError}
-                    </div>
-                  )}
-
-                  {lookupResult && (
-                    <div className="member-card-row" style={{ marginTop: 4 }}>
-                      <div className="member-card-copy">
-                        <strong>{lookupResult.full_name}</strong>
-                        <span>
-                          {lookupResult.username ? `@${lookupResult.username}` : lookupResult.id}
-                          {lookupResult.is_self ? " (This is your account)" : ""}
-                        </span>
-                      </div>
-                      {!lookupResult.is_self && (
-                        <button
-                          type="button"
-                          className="button button-dark"
-                          disabled={createConvMutation.isPending}
-                          onClick={() => createConvMutation.mutate()}
-                        >
-                          Open Chat
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  <label className="field">
-                    <span>Or pick a group member</span>
-                    <select
-                      value={selectedPeerId}
-                      onChange={(e) => setSelectedPeerId(e.target.value)}
-                    >
-                      <option value="">Choose a person...</option>
-                      {(membersForNewQuery.data ?? [])
-                        .filter((m) => m.user_id !== user?.id)
-                        .map((m) => (
-                          <option key={m.user_id} value={m.user_id}>
-                            {m.full_name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                </>
-              ) : (
-                <label className="field">
-                  <span>Group chat name</span>
-                  <input
-                    type="text"
-                    placeholder="e.g. Weekend Trip Planning"
-                    value={newGroupTitle}
-                    onChange={(e) => setNewGroupTitle(e.target.value)}
-                  />
-                </label>
-              )}
-
-              <button
-                type="button"
-                className="button button-dark"
-                disabled={
-                  createConvMutation.isPending ||
-                  (newConvKind === "direct" ? !selectedPeerId : !newGroupTitle.trim())
-                }
-                onClick={() => createConvMutation.mutate()}
-              >
-                {createConvMutation.isPending ? <Loader2 size={15} className="spin" /> : <Users size={15} />}
-                Start chat
-              </button>
-            </div>
-          </div>
-        </div>
+        <NewChatPickerModal
+          onClose={() => setShowNewModal(false)}
+          onOpenedConversation={async (created) => {
+            setShowNewModal(false);
+            await queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
+            setSelectedAssistantFamilyId(null);
+            setSelectedConvId(created.id);
+            setMobileShowThread(true);
+          }}
+        />
       )}
     </div>
   );
@@ -977,29 +1349,55 @@ export function RealChatPage() {
 
 function RealConvItem({
   conv,
+  currentUserId,
   active,
   onClick,
 }: {
   conv: ConversationRecord;
+  currentUserId?: string;
   active: boolean;
   onClick: () => void;
 }) {
+  const last = conv.last_message as (MessageRecord & { sender_name?: string }) | null | undefined;
+  let preview = `${conv.participants.length} members`;
+  if (last) {
+    const content = last.content || (last.attachment_type ? `Sent ${last.attachment_type}` : "");
+    if (conv.kind === "group" && last.sender_id !== currentUserId && last.sender_name) {
+      preview = `${last.sender_name.split(" ")[0]}: ${content}`;
+    } else if (last.sender_id === currentUserId) {
+      preview = `You: ${content}`;
+    } else {
+      preview = content;
+    }
+  }
+
   return (
     <button
       type="button"
-      className={`chat-list-item ${active ? "chat-list-item-active" : ""}`}
+      className={`mf-conv-row ${active ? "is-active" : ""}`}
       onClick={onClick}
     >
-      <div className={`conversation-icon ${conv.kind === "group" ? "conversation-family" : "conversation-parents"}`}>
-        {conv.kind === "group" ? <UsersRound size={17} /> : <Heart size={16} />}
-      </div>
-      <div className="chat-list-copy">
-        <div className="chat-list-top">
+      <span
+        className={`mf-conv-avatar ${conv.kind === "group" ? "is-group" : ""}`}
+        style={conv.kind === "direct" ? { background: senderTone(conv.id) } : undefined}
+        aria-hidden="true"
+      >
+        {conv.kind === "group" ? <UsersRound size={17} /> : getInitials(conv.title)}
+      </span>
+      <span className="mf-conv-copy">
+        <span className="mf-conv-top">
           <strong>{conv.title}</strong>
-          {conv.unread_count > 0 && <span className="chat-unread-pill">{conv.unread_count}</span>}
-        </div>
-        <span>{conv.last_message?.content || `${conv.participants.length} participants`}</span>
-      </div>
+          <time className={conv.unread_count > 0 ? "is-unread" : ""}>
+            {formatSmartTime(last?.created_at ?? conv.updated_at)}
+          </time>
+        </span>
+        <span className="mf-conv-bottom">
+          <span className="mf-conv-preview">{preview}</span>
+          {conv.unread_count > 0 && (
+            <span className="mf-unread-badge">{conv.unread_count > 99 ? "99+" : conv.unread_count}</span>
+          )}
+        </span>
+      </span>
     </button>
   );
 }

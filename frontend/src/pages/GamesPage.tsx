@@ -34,6 +34,7 @@ import {
   generateGamePreview,
   getGameSession,
   leaveGameSession,
+  rematchGameSession,
   listFamilies,
   listFamilyMembers,
   listGameSessions,
@@ -46,6 +47,7 @@ import {
 } from "../lib/api";
 import type { GameDifficulty, GeneratedGamePreview, HostPersonality } from "../lib/api";
 import { supabase } from "../lib/supabase";
+import { PageSkeleton } from "../components/Skeleton";
 import { useUiStore } from "../uiStore";
 
 const RockPaperScissors3DRoom = lazy(() => import("../components/games/RockPaperScissors3DRoom").then(m => ({ default: m.RockPaperScissors3DRoom })));
@@ -103,6 +105,8 @@ export function GamesPage() {
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [createKey, setCreateKey] = useState(() => `game-${Date.now()}`);
   const [activeSoloRoom, setActiveSoloRoom] = useState<"rps" | "spin" | null>(null);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [syncState, setSyncState] = useState<"connecting" | "live" | "reconnecting">("connecting");
   const prefersReduced = useReducedMotion();
 
   const launchPresetRoomMutation = useMutation({
@@ -242,7 +246,11 @@ export function GamesPage() {
         { event: "*", schema: "public", table: "game_scores", filter: `session_id=eq.${sessionId}` },
         () => queryClient.invalidateQueries({ queryKey: ["game-session", sessionId] }),
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") setSyncState("live");
+        else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setSyncState("reconnecting");
+        else setSyncState("connecting");
+      });
 
     return () => {
       supabase?.removeChannel(channel);
@@ -339,9 +347,32 @@ export function GamesPage() {
 
   const startMutation = useMutation({
     mutationFn: (sid: string) => startGameSession(sid),
-    onSuccess: (updated) => queryClient.setQueryData(["game-session", updated.id], updated),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["game-session", updated.id], updated);
+      if (!prefersReduced) {
+        setCountdown(3);
+      }
+    },
     onError: (err) => setFeedback({ type: "error", text: err instanceof Error ? err.message : "Cannot start game." }),
   });
+
+  const rematchMutation = useMutation({
+    mutationFn: (sid: string) => rematchGameSession(sid),
+    onSuccess: async (fresh) => {
+      await queryClient.invalidateQueries({ queryKey: ["game-sessions", familyId] });
+      navigate(`/games/${fresh.id}`);
+    },
+    onError: (err) => setFeedback({ type: "error", text: err instanceof Error ? err.message : "Could not start rematch." }),
+  });
+
+  useEffect(() => {
+    if (countdown === null || countdown <= 0) {
+      if (countdown === 0) setCountdown(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setCountdown((c) => (c !== null ? c - 1 : null)), 850);
+    return () => window.clearTimeout(timer);
+  }, [countdown]);
 
   const answerMutation = useMutation({
     mutationFn: ({
@@ -404,11 +435,7 @@ export function GamesPage() {
   });
 
   if (familiesQuery.isPending) {
-    return (
-      <div className="status-banner status-info">
-        <Loader2 size={16} className="spin" aria-hidden="true" /> Loading groups...
-      </div>
-    );
+    return <PageSkeleton cards={3} />;
   }
 
   if (!selectedFamily) {
@@ -472,6 +499,12 @@ export function GamesPage() {
                 Code: {game.session_code}
               </span>
             )}
+            {supabase && (
+              <span className={`mf-sync-pill is-${syncState}`} aria-live="polite">
+                <span className="mf-sync-dot" aria-hidden="true" />
+                {syncState === "live" ? "Live" : syncState === "reconnecting" ? "Reconnecting..." : "Connecting..."}
+              </span>
+            )}
             <span className={`role-badge role-${game.status === "active" ? "admin" : "owner"}`}>
               {game.is_paused ? "paused" : game.status} · {game.round_phase}
             </span>
@@ -487,6 +520,15 @@ export function GamesPage() {
         {feedback && (
           <div className={`status-banner ${feedback.type === "error" ? "status-error" : "status-success"}`} role="alert">
             {feedback.text}
+          </div>
+        )}
+
+        {countdown !== null && countdown > 0 && (
+          <div className="mf-countdown-overlay" role="status" aria-live="assertive">
+            <div className="mf-countdown-card">
+              <span className="mf-countdown-label">Get ready!</span>
+              <strong className="mf-countdown-num">{countdown}</strong>
+            </div>
           </div>
         )}
 
@@ -887,7 +929,16 @@ export function GamesPage() {
                 </div>
               )}
               <div className="form-actions" style={{ marginTop: 12 }}>
-                <button type="button" className="button button-dark" onClick={() => navigate("/games")}>
+                <button
+                  type="button"
+                  className="button button-dark"
+                  disabled={rematchMutation.isPending}
+                  onClick={() => rematchMutation.mutate(game.id)}
+                >
+                  {rematchMutation.isPending ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+                  Rematch
+                </button>
+                <button type="button" className="button button-outline" onClick={() => navigate("/games")}>
                   Play Another Game
                 </button>
               </div>

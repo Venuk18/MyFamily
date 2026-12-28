@@ -211,7 +211,7 @@ class AssistantExecuteResponse(BaseModel):
 
 
 class AssistantChatRequest(BaseModel):
-    family_id: str = Field(min_length=1, max_length=120)
+    family_id: str | None = Field(default=None, max_length=120)
     question: str = Field(min_length=2, max_length=1000)
     history: list[AssistantHistoryTurn] = Field(default_factory=list, max_length=12)
     timezone: str | None = Field(default=None, max_length=80)
@@ -411,8 +411,8 @@ class BondingInsightsResponse(BaseModel):
 
 
 class AssistantChatResponse(BaseModel):
-    family_id: str
-    family_name: str
+    family_id: str = ""
+    family_name: str = "MyFamily Companion"
     question: str
     reply: str
     found_in_family_data: bool = True
@@ -431,6 +431,8 @@ class AssistantChatResponse(BaseModel):
     intent_confidence: float | None = None
     clarification_required: bool = False
     clarification_question: str | None = None
+    audience_selection_required: bool = False
+    audience_options: list[dict] = Field(default_factory=list)
     experience_type: str | None = None
     available_actions: list[str] = Field(default_factory=list)
     execution_status: str | None = None

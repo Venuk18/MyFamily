@@ -31,6 +31,8 @@ import type { CompanionState } from "../components/CompanionOrb";
 import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
 import { useAuth } from "../context/AuthContext";
 import { AssistantPreferencesDrawer } from "../features/assistant/AssistantPreferencesDrawer";
+import { AudiencePickerCard } from "../features/assistant/AudiencePickerCard";
+import { PageSkeleton } from "../components/Skeleton";
 import { FamilyMessageComposer } from "../features/assistant/FamilyMessageComposer";
 import { StoryLibraryPanel } from "../features/assistant/StoryLibraryPanel";
 import {
@@ -175,6 +177,24 @@ function hydrateTurnsFromMessages(
   return hydrated;
 }
 
+function updateTurnById(
+  prev: Record<string, AssistantTurn[]>,
+  turnId: string,
+  updater: (t: AssistantTurn) => AssistantTurn,
+): Record<string, AssistantTurn[]> {
+  let changed = false;
+  const next: Record<string, AssistantTurn[]> = {};
+  for (const [k, list] of Object.entries(prev)) {
+    if (list.some((t) => t.id === turnId)) {
+      changed = true;
+      next[k] = list.map((t) => (t.id === turnId ? updater(t) : t));
+    } else {
+      next[k] = list;
+    }
+  }
+  return changed ? next : prev;
+}
+
 export function FamilyAssistantPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -189,6 +209,9 @@ export function FamilyAssistantPage() {
 
   const families = familiesQuery.data ?? [];
   const selectedFamily = families.find((f) => f.id === activeFamilyId) ?? families[0] ?? null;
+  const [sessionAudienceId, setSessionAudienceId] = useState<string | null>(null);
+  const [pendingAudienceInvites, setPendingAudienceInvites] = useState<string[] | null>(null);
+  const sessionAudience = sessionAudienceId ? families.find((f) => f.id === sessionAudienceId) ?? null : null;
 
   const membersQuery = useQuery({
     queryKey: ["family-members", selectedFamily?.id],
@@ -243,7 +266,8 @@ export function FamilyAssistantPage() {
   const [startingChat, setStartingChat] = useState(false);
 
   async function startNewChat() {
-    if (!selectedFamily || startingChat || askMutation.isPending) return;
+    if (startingChat || askMutation.isPending) return;
+    if (!selectedFamily) { setTurnsByFamily((prev) => ({ ...prev, __general__: [] })); setSessionAudienceId(null); setQuestionInput(""); return; }
     setStartingChat(true);
     setNewChatError(null);
     const family = selectedFamily;
@@ -254,7 +278,9 @@ export function FamilyAssistantPage() {
         ...(hiddenHistoryIds.current[family.id] ?? []),
         ...previous.map((turn) => turn.id),
       ]);
-      setTurnsByFamily((prev) => ({ ...prev, [family.id]: [] }));
+      setTurnsByFamily((prev) => ({ ...prev, [family.id]: [], __general__: [] }));
+      setSessionAudienceId(null);
+      setPendingAudienceInvites(null);
       setQuestionInput("");
       setPendingQuestion(null);
       setVoiceMode(false);
@@ -292,30 +318,39 @@ export function FamilyAssistantPage() {
       proposalId?: string | null;
     }) =>
       history.length > 0 || proposalId
-        ? askFamilyAssistant(familyId, question, { history, proposalId })
-        : askFamilyAssistant(familyId, question),
+        ? askFamilyAssistant(familyId || null, question, { history, proposalId })
+        : askFamilyAssistant(familyId || null, question),
     onSuccess: (result, variables) => {
+      const bucketKey = variables.familyId || "__general__";
+      const turnId = `turn-${Date.now()}`;
       setPendingQuestion(null);
+      if (pendingAudienceInvites && result.game_proposal) {
+        setGameInviteSelections((prev) => ({ ...prev, [turnId]: pendingAudienceInvites }));
+        setPendingAudienceInvites(null);
+      }
       setTurnsByFamily((prev) => ({
         ...prev,
-        [variables.familyId]: [
-          ...(prev[variables.familyId] ?? []),
-          { id: `turn-${Date.now()}`, question: variables.question, result },
+        [bucketKey]: [
+          ...(prev[bucketKey] ?? []),
+          { id: turnId, question: variables.question, result },
         ],
       }));
       setQuestionInput("");
       setRecentReplyPulse(true);
-      queryClient.invalidateQueries({ queryKey: ["assistant-persisted-history", variables.familyId] });
+      if (variables.familyId) {
+        queryClient.invalidateQueries({ queryKey: ["assistant-persisted-history", variables.familyId] });
+      }
       if (result.execution_status === "executed" && result.navigation_target?.startsWith("/games/")) {
         navigate(result.navigation_target);
       }
     },
     onError: (err, variables) => {
+      const bucketKey = variables.familyId || "__general__";
       setPendingQuestion(null);
       setTurnsByFamily((prev) => ({
         ...prev,
-        [variables.familyId]: [
-          ...(prev[variables.familyId] ?? []),
+        [bucketKey]: [
+          ...(prev[bucketKey] ?? []),
           {
             id: `turn-${Date.now()}`,
             question: variables.question,
@@ -326,20 +361,22 @@ export function FamilyAssistantPage() {
     },
   });
 
-  function sendQuestion(question: string, proposalId?: string | null) {
+  function sendQuestion(question: string, proposalId?: string | null, overrideFamilyId?: string | null) {
     const trimmed = question.trim();
-    if (!selectedFamily || !trimmed || askMutation.isPending) return;
-    if (!proposalId && /^(?:please\s+)?(?:send|write|draft)\s+(?:a\s+)?(?:direct\s+)?message\s+to\b/i.test(trimmed)) {
+    if (!trimmed || askMutation.isPending) return;
+    const targetFamilyId = overrideFamilyId !== undefined ? overrideFamilyId : (sessionAudience?.id ?? null);
+    if (targetFamilyId && !proposalId && /^(?:please\s+)?(?:send|write|draft)\s+(?:a\s+)?(?:direct\s+)?message\s+to\b/i.test(trimmed)) {
       setMessageInstruction(trimmed);
       setQuestionInput("");
       setVoiceMode(false);
       return;
     }
     setPendingQuestion(trimmed);
+    const bucketKey = targetFamilyId ?? "__general__";
     askMutation.mutate({
-      familyId: selectedFamily.id,
+      familyId: targetFamilyId ?? "",
       question: trimmed,
-      history: getSessionHistory(selectedFamily.id),
+      history: getSessionHistory(bucketKey),
       proposalId,
     });
   }
@@ -379,12 +416,9 @@ export function FamilyAssistantPage() {
         invited_user_ids: invitedUserIds,
       }),
     onSuccess: (execRes, vars) => {
-      setTurnsByFamily((prev) => ({
-        ...prev,
-        [vars.familyId]: (prev[vars.familyId] ?? []).map((t) =>
-          t.id === vars.turnId ? { ...t, executedProposal: execRes, executionError: undefined } : t,
-        ),
-      }));
+      setTurnsByFamily((prev) =>
+        updateTurnById(prev, vars.turnId, (t) => ({ ...t, executedProposal: execRes, executionError: undefined })),
+      );
       if (execRes.experience_type === "game" && execRes.navigation_target) {
         navigate(execRes.navigation_target);
       } else if (execRes.experience_type === "story") {
@@ -392,20 +426,15 @@ export function FamilyAssistantPage() {
       }
     },
     onError: (err, vars) => {
-      setTurnsByFamily((prev) => ({
-        ...prev,
-        [vars.familyId]: (prev[vars.familyId] ?? []).map((t) =>
-          t.id === vars.turnId
-            ? {
-                ...t,
-                executionError:
-                  err instanceof Error
-                    ? err.message
-                    : "Could not execute proposal. It may have expired — try generating a fresh one.",
-              }
-            : t,
-        ),
-      }));
+      setTurnsByFamily((prev) =>
+        updateTurnById(prev, vars.turnId, (t) => ({
+          ...t,
+          executionError:
+            err instanceof Error
+              ? err.message
+              : "Could not execute proposal. It may have expired — try generating a fresh one.",
+        })),
+      );
     },
   });
 
@@ -485,12 +514,9 @@ export function FamilyAssistantPage() {
     },
     onSuccess: (created, vars) => {
       setEditingActivityTurnId(null);
-      setTurnsByFamily((prev) => ({
-        ...prev,
-        [vars.familyId]: (prev[vars.familyId] ?? []).map((t) =>
-          t.id === vars.turnId ? { ...t, createdActivity: created } : t,
-        ),
-      }));
+      setTurnsByFamily((prev) =>
+        updateTurnById(prev, vars.turnId, (t) => ({ ...t, createdActivity: created })),
+      );
     },
   });
 
@@ -523,14 +549,12 @@ export function FamilyAssistantPage() {
     },
     onSuccess: (saved, vars) => {
       setEditingTaskKey(null);
-      setTurnsByFamily((prev) => ({
-        ...prev,
-        [vars.familyId]: (prev[vars.familyId] ?? []).map((t) =>
-          t.id === vars.turnId
-            ? { ...t, confirmedTasks: { ...(t.confirmedTasks ?? {}), [vars.recIndex]: saved } }
-            : t,
-        ),
-      }));
+      setTurnsByFamily((prev) =>
+        updateTurnById(prev, vars.turnId, (t) => ({
+          ...t,
+          confirmedTasks: { ...(t.confirmedTasks ?? {}), [vars.recIndex]: saved },
+        })),
+      );
     },
   });
 
@@ -545,29 +569,11 @@ export function FamilyAssistantPage() {
   }, [turnCount, pendingQuestion, selectedFamilyId]);
 
   if (familiesQuery.isPending) {
-    return (
-      <div className="status-banner status-info">
-        <Loader2 size={16} className="spin" aria-hidden="true" /> Loading your families...
-      </div>
-    );
+    return <PageSkeleton cards={2} />;
   }
 
-  if (!selectedFamily) {
-    return (
-      <div className="future-page">
-        <div className="future-icon"><UsersRound size={25} aria-hidden="true" /></div>
-        <span className="eyebrow"><span className="eyebrow-line" /> NO FAMILY YET</span>
-        <h1>Join or create a family first</h1>
-        <p>The Family AI Assistant answers questions grounded in your family&apos;s conversations.</p>
-        <div className="form-actions">
-          <Link to="/families/new" className="button button-dark">Create a family</Link>
-          <Link to="/join" className="button button-outline">Join with invite</Link>
-        </div>
-      </div>
-    );
-  }
-
-  const turns = turnsByFamily[selectedFamily.id] ?? [];
+  const activeBucketKey = sessionAudience?.id ?? (turnsByFamily["__general__"]?.length ? "__general__" : (selectedFamily?.id ?? "__general__"));
+  const turns = turnsByFamily[activeBucketKey] ?? [];
 
   const otherMembers = (membersQuery.data ?? []).filter((m) => m.user_id !== user?.id);
   const activeProactive =
@@ -617,26 +623,21 @@ export function FamilyAssistantPage() {
               {firstName.charAt(0).toUpperCase()}
             </span>
           )}
-          <label className="nexa-family-pill">
-            <span className="sr-only">Selected family</span>
-            <select
-              aria-label="Select family"
-              value={selectedFamily.id}
-              disabled={askMutation.isPending || startingChat}
-              onChange={(e) => {
-                setActiveFamilyId(e.target.value);
-                setMessageInstruction(null);
-                setPendingQuestion(null);
-                setDismissedProactiveKey(null);
+          {sessionAudience ? (
+            <button
+              type="button"
+              className="nexa-audience-pill"
+              aria-label={`Change audience (${sessionAudience.name})`}
+              onClick={() => {
+                setSessionAudienceId(null);
+                setPendingAudienceInvites(null);
               }}
             >
-              {families.map((fam) => (
-                <option key={fam.id} value={fam.id}>
-                  {fam.name} ({fam.member_count} members)
-                </option>
-              ))}
-            </select>
-          </label>
+              <UsersRound size={12} aria-hidden="true" />
+              <span>{sessionAudience.name}</span>
+              <X size={11} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
 
         <h1 className="nexa-title">
@@ -644,9 +645,11 @@ export function FamilyAssistantPage() {
         </h1>
 
         <div className="nexa-topbar-actions">
-          <button type="button" className="nexa-glass-btn" onClick={() => { setMessageInstruction(""); setVoiceMode(false); }}>
-            <Send size={13} aria-hidden="true" /> <span>Message family</span>
-          </button>
+          {selectedFamily && (
+            <button type="button" className="nexa-glass-btn" onClick={() => { setMessageInstruction(""); setVoiceMode(false); }}>
+              <Send size={13} aria-hidden="true" /> <span>Message</span>
+            </button>
+          )}
           <button
             type="button"
             className="nexa-glass-btn"
@@ -673,7 +676,7 @@ export function FamilyAssistantPage() {
         </div>
       </header>
 
-      {messageInstruction !== null && (
+      {messageInstruction !== null && selectedFamily && (
         <FamilyMessageComposer
           key={selectedFamily.id}
           familyId={selectedFamily.id}
@@ -687,9 +690,9 @@ export function FamilyAssistantPage() {
       {newChatError && <div className="status-banner status-error" role="alert">{newChatError}</div>}
 
       {(() => {
-        const activeConvSummary = (proactiveConvsQuery.data ?? []).find(
+        const activeConvSummary = selectedFamily ? (proactiveConvsQuery.data ?? []).find(
           (c) => c.family_id === selectedFamily.id && c.unread_count > 0,
-        );
+        ) : null;
         if (!activeConvSummary) return null;
         return (
           <section className="nexa-glass-banner" aria-label="Unread companion message">
@@ -700,7 +703,7 @@ export function FamilyAssistantPage() {
                   <strong>MyFamily Assistant</strong> sent you a direct message: {activeConvSummary.last_message_preview}
                 </span>
               </div>
-              <Link to={`/chat?assistant=${encodeURIComponent(selectedFamily.id)}`} className="nexa-glass-btn nexa-glass-btn-accent">
+              <Link to={`/chat?assistant=${encodeURIComponent(selectedFamily!.id)}`} className="nexa-glass-btn nexa-glass-btn-accent">
                 Reply in Messages →
               </Link>
             </div>
@@ -751,7 +754,7 @@ export function FamilyAssistantPage() {
                 type="button"
                 className="nexa-glass-btn"
                 disabled={pauseProactiveMutation.isPending}
-                onClick={() => pauseProactiveMutation.mutate({ familyId: selectedFamily.id, paused: true })}
+                onClick={() => selectedFamily && pauseProactiveMutation.mutate({ familyId: selectedFamily.id, paused: true })}
               >
                 Pause 7d
               </button>
@@ -764,7 +767,7 @@ export function FamilyAssistantPage() {
         <section className="nexa-voice-stage" aria-label="Voice assistant stage">
           <div className="nexa-voice-prompt">
             <h2>Hi, 👋 I&apos;m Your Voice Assistant.</h2>
-            <p>How Can I Help {selectedFamily.name}?</p>
+            <p>How Can I Help {sessionAudience?.name ?? selectedFamily?.name ?? "you"}?</p>
           </div>
 
           <CompanionOrb
@@ -932,6 +935,24 @@ export function FamilyAssistantPage() {
                       </div>
                     )}
 
+                    {turn.result.audience_selection_required && (turn.result.audience_options?.length ?? 0) > 0 && (
+                      <AudiencePickerCard
+                        promptText={turn.result.clarification_question || turn.result.reply}
+                        options={turn.result.audience_options!}
+                        disabled={askMutation.isPending}
+                        onSelectAudience={({ familyId, invitedUserIds }) => {
+                          setSessionAudienceId(familyId);
+                          setActiveFamilyId(familyId);
+                          if (invitedUserIds && invitedUserIds.length > 0) {
+                            setPendingAudienceInvites(invitedUserIds);
+                          } else {
+                            setPendingAudienceInvites(null);
+                          }
+                          sendQuestion(turn.question, null, familyId);
+                        }}
+                      />
+                    )}
+
                     {turn.executionError && (
                       <div className="status-banner status-error" role="alert">
                         <AlertCircle size={14} aria-hidden="true" />
@@ -1050,7 +1071,7 @@ export function FamilyAssistantPage() {
                                 onClick={() =>
                                   setTurnsByFamily((prev) => ({
                                     ...prev,
-                                    [selectedFamily.id]: (prev[selectedFamily.id] ?? []).map((t) =>
+                                    [activeBucketKey]: (prev[activeBucketKey] ?? []).map((t) =>
                                       t.id === turn.id ? { ...t, gameDismissed: true } : t,
                                     ),
                                   }))
@@ -1117,7 +1138,7 @@ export function FamilyAssistantPage() {
                                 onClick={() =>
                                   setTurnsByFamily((prev) => ({
                                     ...prev,
-                                    [selectedFamily.id]: (prev[selectedFamily.id] ?? []).map((t) =>
+                                    [activeBucketKey]: (prev[activeBucketKey] ?? []).map((t) =>
                                       t.id === turn.id ? { ...t, storyDismissed: true } : t,
                                     ),
                                   }))
@@ -1268,7 +1289,7 @@ export function FamilyAssistantPage() {
                                 onClick={() =>
                                   setTurnsByFamily((prev) => ({
                                     ...prev,
-                                    [selectedFamily.id]: (prev[selectedFamily.id] ?? []).map((t) =>
+                                    [activeBucketKey]: (prev[activeBucketKey] ?? []).map((t) =>
                                       t.id === turn.id ? { ...t, proposalDismissed: true } : t,
                                     ),
                                   }))
@@ -1403,7 +1424,7 @@ export function FamilyAssistantPage() {
                                   onClick={() =>
                                     setTurnsByFamily((prev) => ({
                                       ...prev,
-                                      [selectedFamily.id]: (prev[selectedFamily.id] ?? []).map((t) =>
+                                      [activeBucketKey]: (prev[activeBucketKey] ?? []).map((t) =>
                                         t.id === turn.id
                                           ? {
                                               ...t,
@@ -1477,7 +1498,7 @@ export function FamilyAssistantPage() {
                 <span>{pendingQuestion}</span>
               </div>
               <div className="assistant-thinking" role="status" aria-live="polite">
-                <Loader2 size={15} className="spin" aria-hidden="true" /> Searching {selectedFamily.name} conversations...
+                <Loader2 size={15} className="spin" aria-hidden="true" /> Thinking for {sessionAudience?.name ?? selectedFamily?.name ?? "you"}...
                 <span className="thinking-dots" aria-hidden="true"><span /><span /><span /></span>
               </div>
             </div>
@@ -1521,7 +1542,7 @@ export function FamilyAssistantPage() {
       </section>
       )}
 
-      {showPrefs && createPortal(
+      {showPrefs && selectedFamily && createPortal(
         <AssistantPreferencesDrawer
           familyId={selectedFamily.id}
           familyName={selectedFamily.name}
@@ -1530,7 +1551,7 @@ export function FamilyAssistantPage() {
         document.body,
       )}
 
-      {showStories && createPortal(
+      {showStories && selectedFamily && createPortal(
         <StoryLibraryPanel
           familyId={selectedFamily.id}
           familyName={selectedFamily.name}
