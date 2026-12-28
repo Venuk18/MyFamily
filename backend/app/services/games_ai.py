@@ -55,6 +55,8 @@ async def generate_who_knows_best_game(
     avoid_titles: list[str] | None = None,
     require_different_mechanic: bool = False,
     preferences_summary: str = "",
+    language: str | None = None,
+    age_group: str | None = None,
 ) -> GeneratedGamePreview:
     """
     AI Game Designer using Sarvam AI to invent/adapt varied, multi-mechanic multiplayer games
@@ -74,7 +76,9 @@ async def generate_who_knows_best_game(
     system_prompt = (
         f"You are an imaginative AI Game Designer & Host for '{family_name}' ({group_label}, ~{effective_count} players).\n"
         f"Host personality: {host_personality}.\n"
-        "Design a genuinely fun, interactive, multi-round multiplayer game tailored to this group.\n\n"
+        + (f"Target language: Write game title, descriptions, rules, prompts, and options in {language} (keep JSON keys in English).\n" if language else "")
+        + (f"Target audience / age group: {age_group}.\n" if age_group else "")
+        + "Design a genuinely fun, interactive, multi-round multiplayer game tailored to this group.\n\n"
         "DESIGN & VARIETY RULES:\n"
         "1. Do NOT always generate plain trivia! Mix or use fitting interaction mechanics across rounds:\n"
         "   Allowed `response_type` values: multiple_choice, guessing, prediction, voting, player_nomination, creative_response, text_response, sequential_contribution, timed_response.\n"

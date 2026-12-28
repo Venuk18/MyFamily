@@ -6,8 +6,10 @@ from supabase import Client
 
 from app.routes.activities import _require_family_member
 from app.schemas_catchup import (
+    BondingInsightsResponse,
     ExperiencePreferencesResponse,
     ProactiveFeedbackRequest,
+    ProactiveHomeBriefResponse,
     ProactiveSuggestionItem,
     ProactiveSuggestionResponse,
 )
@@ -385,6 +387,23 @@ def evaluate_proactive_suggestion(
                 )
             )
 
+    # H2. Cross-Generational Shared Memory / Daily Reflection
+    memory_key = f"bonding:memory:{today_str}"
+    if memory_key not in skip_keys:
+        candidates.append(
+            ProactiveSuggestionItem(
+                suggestion_key=memory_key,
+                trigger_type="generational_memory",
+                priority=62,
+                experience_type="story",
+                title=f"Share a memory across generations in {fam_name}",
+                message="How was your day? Would you like to share a favorite memory or experience with your family?",
+                rationale="Cross-generational storytelling helps grandparents, parents, and younger members connect.",
+                suggested_prompt="Suggest a cross-generational memory prompt we can all answer.",
+                is_fictional=False,
+            )
+        )
+
     # I. Catch-Up fallback
     catchup_key = f"catchup:weekly:{today_str}"
     if catchup_key not in skip_keys:
@@ -412,6 +431,240 @@ def evaluate_proactive_suggestion(
         family_id=family_id,
         suggestion=chosen,
         suppressed_reason=None if chosen else "all_dismissed",
+    )
+
+
+def build_proactive_home_brief(
+    supabase: Client,
+    *,
+    user_id: str,
+    timezone_name: str | None = None,
+) -> ProactiveHomeBriefResponse:
+    """
+    Build a concise, non-repetitive login/home brief for the floating assistant popup,
+    respecting opt-in, quiet hours, and pause preferences.
+    """
+    today_str = datetime.now(timezone.utc).date().isoformat()
+    total_unread = 0
+    try:
+        parts = (
+            supabase.table("conversation_participants")
+            .select("conversation_id, last_read_at")
+            .eq("user_id", user_id)
+            .execute()
+            .data
+            or []
+        )
+        if parts:
+            read_by_conv = {p["conversation_id"]: p.get("last_read_at") or "1970-01-01T00:00:00Z" for p in parts}
+            msgs = (
+                supabase.table("messages")
+                .select("conversation_id, sender_id, created_at")
+                .in_("conversation_id", list(read_by_conv.keys()))
+                .order("created_at", desc=True)
+                .limit(200)
+                .execute()
+                .data
+                or []
+            )
+            for m in msgs:
+                if m.get("sender_id") != user_id and (m.get("created_at") or "") > read_by_conv.get(m.get("conversation_id"), ""):
+                    total_unread += 1
+    except APIError:
+        pass
+
+    mem_rows = (
+        supabase.table("family_members")
+        .select("family_id")
+        .eq("user_id", user_id)
+        .limit(5)
+        .execute()
+        .data
+        or []
+    )
+    if not mem_rows:
+        return ProactiveHomeBriefResponse(
+            total_unread_messages=total_unread,
+            headline="Welcome! Create or join a family group to start connecting.",
+            primary_action="assistant",
+            dismiss_key=f"home_brief:no_family:{today_str}",
+        )
+
+    primary_fid = mem_rows[0]["family_id"]
+    fam_res = supabase.table("families").select("id, name").eq("id", primary_fid).limit(1).execute()
+    fam_name = fam_res.data[0]["name"] if fam_res.data else "Your Family"
+
+    prefs = get_member_preferences(supabase, user_id=user_id, family_id=primary_fid)
+    if not prefs.proactive_enabled or not prefs.notification_opt_in:
+        return ProactiveHomeBriefResponse(
+            family_id=primary_fid,
+            family_name=fam_name,
+            total_unread_messages=total_unread,
+            headline="Proactive home check-ins are paused.",
+            dismiss_key=f"home_brief:disabled:{today_str}",
+            suppressed_reason="proactive_disabled",
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    paused_until = _parse_iso_dt(prefs.proactive_paused_until)
+    if paused_until and paused_until > now_utc:
+        return ProactiveHomeBriefResponse(
+            family_id=primary_fid,
+            family_name=fam_name,
+            total_unread_messages=total_unread,
+            headline="Proactive home check-ins are paused.",
+            dismiss_key=f"home_brief:paused:{today_str}",
+            suppressed_reason="paused",
+        )
+
+    local_now = _now_in_tz(timezone_name or prefs.timezone)
+    if _is_within_quiet_hours(local_now, prefs.quiet_hours_start, prefs.quiet_hours_end):
+        return ProactiveHomeBriefResponse(
+            family_id=primary_fid,
+            family_name=fam_name,
+            total_unread_messages=total_unread,
+            headline="Quiet hours active.",
+            dismiss_key=f"home_brief:quiet:{today_str}",
+            suppressed_reason="quiet_hours",
+        )
+
+    upcoming_title: str | None = None
+    upcoming_date: str | None = None
+    try:
+        acts = (
+            supabase.table("family_activities")
+            .select("title, activity_date, status")
+            .eq("family_id", primary_fid)
+            .order("activity_date")
+            .limit(10)
+            .execute()
+            .data
+            or []
+        )
+        upcoming = next(
+            (a for a in acts if a.get("status") in ("proposed", "confirmed") and (a.get("activity_date") or "") >= today_str),
+            None,
+        )
+        if upcoming:
+            upcoming_title = upcoming.get("title")
+            upcoming_date = upcoming.get("activity_date")
+    except APIError:
+        pass
+
+    proactive_res = evaluate_proactive_suggestion(
+        supabase,
+        user_id=user_id,
+        family_id=primary_fid,
+        timezone_name=timezone_name,
+        prefs=prefs,
+    )
+
+    if total_unread > 0:
+        headline = f"You have {total_unread} unread message{'s' if total_unread != 1 else ''}. Want me to catch you up?"
+        primary_action = "catchup"
+        dismiss_key = f"home_brief:unread:{total_unread}:{today_str}"
+    elif upcoming_title:
+        headline = f"Your group has \"{upcoming_title}\" coming up ({upcoming_date})."
+        primary_action = "activity"
+        dismiss_key = f"home_brief:activity:{upcoming_title}:{today_str}"
+    elif proactive_res.suggestion:
+        headline = proactive_res.suggestion.message
+        primary_action = "game" if proactive_res.suggestion.experience_type == "game" else "assistant"
+        dismiss_key = f"home_brief:{proactive_res.suggestion.suggestion_key}"
+    else:
+        headline = f"Welcome back to {fam_name}! Want to see what you missed or start a game?"
+        primary_action = "assistant"
+        dismiss_key = f"home_brief:welcome:{today_str}"
+
+    return ProactiveHomeBriefResponse(
+        family_id=primary_fid,
+        family_name=fam_name,
+        total_unread_messages=total_unread,
+        upcoming_activity_title=upcoming_title,
+        upcoming_activity_date=upcoming_date,
+        proactive_suggestion=proactive_res.suggestion,
+        headline=headline,
+        primary_action=primary_action,
+        dismiss_key=dismiss_key,
+    )
+
+
+def get_bonding_insights(
+    supabase: Client,
+    *,
+    user_id: str,
+    family_id: str,
+) -> BondingInsightsResponse:
+    """Measure activity participation and suggestion acceptance with user consent."""
+    _require_family_member(supabase, family_id, user_id)
+    prefs = get_member_preferences(supabase, user_id=user_id, family_id=family_id)
+    if not prefs.proactive_enabled:
+        return BondingInsightsResponse(
+            family_id=family_id,
+            consent_enabled=False,
+            encouragement_note="Enable proactive experience insights in Preferences to track group bonding progress.",
+        )
+
+    activities_joined = 0
+    games_played = 0
+    stories_contributed = 0
+    accepted = 0
+    dismissed = 0
+
+    try:
+        acts = supabase.table("family_activities").select("id").eq("family_id", family_id).execute().data or []
+        act_ids = [a["id"] for a in acts]
+        if act_ids:
+            parts = (
+                supabase.table("family_activity_participants")
+                .select("id")
+                .eq("user_id", user_id)
+                .eq("rsvp_status", "accepted")
+                .in_("activity_id", act_ids)
+                .execute()
+                .data
+                or []
+            )
+            activities_joined = len(parts)
+    except APIError:
+        pass
+
+    try:
+        games = supabase.table("game_sessions").select("id").eq("family_id", family_id).execute().data or []
+        games_played = len(games)
+    except APIError:
+        pass
+
+    try:
+        stories = supabase.table("family_stories").select("id").eq("family_id", family_id).execute().data or []
+        stories_contributed = len(stories)
+    except APIError:
+        pass
+
+    try:
+        evs = (
+            supabase.table("proactive_suggestion_events")
+            .select("status")
+            .eq("user_id", user_id)
+            .eq("family_id", family_id)
+            .execute()
+            .data
+            or []
+        )
+        accepted = sum(1 for e in evs if e.get("status") == "accepted")
+        dismissed = sum(1 for e in evs if e.get("status") == "dismissed")
+    except APIError:
+        pass
+
+    return BondingInsightsResponse(
+        family_id=family_id,
+        consent_enabled=True,
+        activities_joined=activities_joined,
+        games_played=games_played,
+        stories_contributed=stories_contributed,
+        suggestions_accepted=accepted,
+        suggestions_dismissed=dismissed,
+        encouragement_note="Keep connecting across generations with shared stories, games, and quick check-ins!",
     )
 
 

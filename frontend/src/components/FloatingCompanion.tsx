@@ -12,8 +12,9 @@ import {
   X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { askFamilyAssistant, listFamilies } from "../lib/api";
+import { askFamilyAssistant, getProactiveHomeBrief, listFamilies } from "../lib/api";
 import { useUiStore } from "../uiStore";
+import { VoiceMicRecorder } from "./VoiceMicRecorder";
 
 const STORAGE_KEY = "myfamily_floating_companion_pos";
 const ORB_SIZE = 54;
@@ -58,6 +59,38 @@ export function FloatingCompanion() {
   const [pos, setPos] = useState<Pos | null>(() => getInitialPos());
   const [quickInput, setQuickInput] = useState("");
   const [lastReply, setLastReply] = useState<string | null>(null);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem("myfamily_dismissed_home_brief");
+    } catch {
+      return null;
+    }
+  });
+
+  const homeBriefQuery = useQuery({
+    queryKey: ["proactive-home-brief"],
+    queryFn: () => getProactiveHomeBrief(),
+    enabled: Boolean(selectedFamily),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const homeBrief = homeBriefQuery.data;
+  const showHomePopup = Boolean(
+    !open &&
+      homeBrief &&
+      !homeBrief.suppressed_reason &&
+      homeBrief.dismiss_key !== dismissedKey,
+  );
+
+  function dismissHomePopup() {
+    if (!homeBrief) return;
+    setDismissedKey(homeBrief.dismiss_key);
+    try {
+      sessionStorage.setItem("myfamily_dismissed_home_brief", homeBrief.dismiss_key);
+    } catch {
+      // ignore
+    }
+  }
 
   const dragStartRef = useRef<{
     pointerId: number;
@@ -153,6 +186,64 @@ export function FloatingCompanion() {
 
   return (
     <>
+      {showHomePopup && homeBrief && (
+        <aside className="floating-home-popup panel" aria-label="Proactive home assistant">
+          <div className="panel-heading" style={{ marginBottom: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "#4d664e" }}>
+              <Sparkles size={13} aria-hidden="true" />
+              <span>{homeBrief.family_name || "MyFamily Assistant"}</span>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Dismiss home assistant popup"
+              onClick={dismissHomePopup}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <p style={{ margin: "0 0 10px", fontSize: 12.5, lineHeight: 1.4 }}>{homeBrief.headline}</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <button
+              type="button"
+              className="button button-dark"
+              style={{ minHeight: 30, fontSize: 11.5, padding: "0 10px" }}
+              onClick={() => {
+                dismissHomePopup();
+                navigate(
+                  homeBrief.primary_action === "catchup"
+                    ? "/catch-up"
+                    : homeBrief.primary_action === "game"
+                      ? "/games"
+                      : homeBrief.primary_action === "activity"
+                        ? "/activities"
+                        : "/assistant",
+                );
+              }}
+            >
+              {homeBrief.primary_action === "catchup"
+                ? "Catch Up"
+                : homeBrief.primary_action === "game"
+                  ? "Play Game"
+                  : homeBrief.primary_action === "activity"
+                    ? "View Activity"
+                    : "Open Assistant"}
+            </button>
+            <button
+              type="button"
+              className="button button-outline"
+              style={{ minHeight: 30, fontSize: 11.5, padding: "0 10px" }}
+              onClick={() => {
+                dismissHomePopup();
+                navigate("/chat");
+              }}
+            >
+              View Messages
+            </button>
+          </div>
+        </aside>
+      )}
+
       <motion.button
         type="button"
         className="floating-companion-btn eclipse-floating-btn"
@@ -257,6 +348,10 @@ export function FloatingCompanion() {
                 value={quickInput}
                 onChange={(e) => setQuickInput(e.target.value)}
                 disabled={askMutation.isPending}
+              />
+              <VoiceMicRecorder
+                disabled={askMutation.isPending}
+                onTranscribed={(text) => setQuickInput((prev) => (prev ? `${prev} ${text}` : text))}
               />
               <button
                 type="submit"

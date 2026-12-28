@@ -1459,3 +1459,63 @@ export function contributeToStory(
     },
   );
 }
+
+export type ProactiveHomeBrief = {
+  family_id?: string | null;
+  family_name?: string | null;
+  total_unread_messages: number;
+  upcoming_activity_title?: string | null;
+  upcoming_activity_date?: string | null;
+  proactive_suggestion?: ProactiveSuggestionItem | null;
+  headline: string;
+  primary_action: "catchup" | "messages" | "game" | "activity" | "assistant";
+  dismiss_key: string;
+  suppressed_reason?: string | null;
+};
+
+export function getProactiveHomeBrief(timezone?: string): Promise<ProactiveHomeBrief> {
+  const tz = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return apiFetch<ProactiveHomeBrief>(
+    `/api/v1/assistant/proactive/home-brief?timezone=${encodeURIComponent(tz)}`,
+  );
+}
+
+export type ShareExperienceResult = {
+  shared: boolean;
+  conversation_id: string;
+  message_id: string;
+  conversation_title: string;
+};
+
+export function shareExperienceToGroup(
+  familyId: string,
+  content: string,
+  conversationId?: string | null,
+): Promise<ShareExperienceResult> {
+  return apiFetch<ShareExperienceResult>("/api/v1/assistant/proactive/share-to-group", {
+    method: "POST",
+    body: JSON.stringify({
+      family_id: familyId,
+      content,
+      conversation_id: conversationId ?? null,
+      confirmed: true,
+    }),
+  });
+}
+
+export type BondingInsights = {
+  family_id: string;
+  consent_enabled: boolean;
+  activities_joined: number;
+  games_played: number;
+  stories_contributed: number;
+  suggestions_accepted: number;
+  suggestions_dismissed: number;
+  encouragement_note: string;
+};
+
+export function getBondingInsights(familyId: string): Promise<BondingInsights> {
+  return apiFetch<BondingInsights>(
+    `/api/v1/assistant/bonding/insights?family_id=${encodeURIComponent(familyId)}`,
+  );
+}

@@ -372,6 +372,44 @@ class ProactiveSchedulerHealthResponse(BaseModel):
     recent_runs: list[dict] = Field(default_factory=list)
 
 
+class ShareExperienceRequest(BaseModel):
+    family_id: str = Field(min_length=1, max_length=120)
+    content: str = Field(min_length=1, max_length=2000)
+    conversation_id: str | None = Field(default=None, max_length=120)
+    confirmed: bool = True
+
+
+class ShareExperienceResponse(BaseModel):
+    shared: bool
+    conversation_id: str
+    message_id: str
+    conversation_title: str
+
+
+class ProactiveHomeBriefResponse(BaseModel):
+    family_id: str | None = None
+    family_name: str | None = None
+    total_unread_messages: int = 0
+    upcoming_activity_title: str | None = None
+    upcoming_activity_date: str | None = None
+    proactive_suggestion: ProactiveSuggestionItem | None = None
+    headline: str
+    primary_action: Literal["catchup", "messages", "game", "activity", "assistant"] = "assistant"
+    dismiss_key: str
+    suppressed_reason: str | None = None
+
+
+class BondingInsightsResponse(BaseModel):
+    family_id: str
+    consent_enabled: bool
+    activities_joined: int = 0
+    games_played: int = 0
+    stories_contributed: int = 0
+    suggestions_accepted: int = 0
+    suggestions_dismissed: int = 0
+    encouragement_note: str
+
+
 class AssistantChatResponse(BaseModel):
     family_id: str
     family_name: str

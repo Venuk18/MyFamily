@@ -153,6 +153,9 @@ async def orchestrate_assistant_turn(
                 avoid_titles=avoid_titles,
                 require_different_mechanic=plan.require_different_mechanic,
                 participant_count=participant_count,
+                preferences_summary=ctx.preferences_summary,
+                language=plan.requested_language,
+                age_group=plan.requested_age_group,
             )
         except Exception as exc:
             raise _map_sarvam_http_error(exc) from exc

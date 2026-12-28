@@ -34,6 +34,7 @@ import {
   markConversationRead,
   replyToProactiveConversation,
   sendConversationMessage,
+  shareExperienceToGroup,
 } from "../lib/api";
 import type { AssistantConversationSummary, ConversationRecord, MessageRecord, UserLookupResult } from "../lib/api";
 import { supabase } from "../lib/supabase";
@@ -70,6 +71,7 @@ export function RealChatPage() {
   const [lookupResult, setLookupResult] = useState<UserLookupResult | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
+  const [sharedMsgIds, setSharedMsgIds] = useState<Record<string, string>>({});
   const [selectedFamilyForGroup, setSelectedFamilyForGroup] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -553,6 +555,32 @@ export function RealChatPage() {
                           <Link to={m.action_target} className="button button-dark" style={{ minHeight: 30, fontSize: 11.5 }}>
                             Open Experience →
                           </Link>
+                        </div>
+                      )}
+                      {m.sender_type === "user" && selectedAssistantFamilyId && (
+                        <div style={{ marginTop: 8 }}>
+                          {sharedMsgIds[m.id] ? (
+                            <span className="muted-copy" style={{ fontSize: 11 }}>
+                              Shared to {sharedMsgIds[m.id]}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="button button-outline"
+                              style={{ minHeight: 28, fontSize: 11, padding: "0 10px" }}
+                              onClick={async () => {
+                                try {
+                                  const res = await shareExperienceToGroup(selectedAssistantFamilyId, m.content);
+                                  setSharedMsgIds((prev) => ({ ...prev, [m.id]: res.conversation_title }));
+                                  queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
+                                } catch {
+                                  // ignore transient error
+                                }
+                              }}
+                            >
+                              Share to Family Group
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>

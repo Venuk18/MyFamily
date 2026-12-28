@@ -17,6 +17,8 @@ from app.schemas_catchup import (
     AssistantHistoryTurn,
     ExperiencePreferencesUpdateRequest,
     ProactiveSuggestionItem,
+    ShareExperienceRequest,
+    ShareExperienceResponse,
 )
 from app.services.assistant.agent_orchestrator import orchestrate_assistant_turn
 from app.services.assistant.preference_service import (
@@ -747,3 +749,87 @@ def pause_proactive_companion(
     except APIError:
         pass
     return {"paused": paused, "proactive_paused_until": paused_until or None}
+
+
+def share_experience_to_family_group(
+    supabase: Client,
+    *,
+    user_id: str,
+    payload: ShareExperienceRequest,
+) -> ShareExperienceResponse:
+    """
+    Share a user's personal reflection/experience into their authorized family group chat
+    only after explicit confirmation.
+    """
+    _require_family_member(supabase, payload.family_id, user_id)
+    if not payload.confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit confirmation is required before posting to the family group.",
+        )
+
+    cleaned = payload.content.strip()
+    if not cleaned:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Experience content cannot be empty.",
+        )
+
+    conv_query = (
+        supabase.table("conversations")
+        .select("id, title, kind, family_id")
+        .eq("family_id", payload.family_id)
+        .eq("kind", "group")
+    )
+    if payload.conversation_id:
+        conv_query = conv_query.eq("id", payload.conversation_id)
+    conv_res = conv_query.limit(1).execute()
+    if not conv_res.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No group conversation found for this family.",
+        )
+    conv = conv_res.data[0]
+    conv_id = conv["id"]
+
+    part = (
+        supabase.table("conversation_participants")
+        .select("id")
+        .eq("conversation_id", conv_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not part.data:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not a participant in this family group conversation.",
+        )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    msg_id = str(uuid.uuid4())
+    ins = (
+        supabase.table("messages")
+        .insert(
+            {
+                "id": msg_id,
+                "conversation_id": conv_id,
+                "sender_id": user_id,
+                "content": cleaned,
+                "created_at": now_iso,
+            }
+        )
+        .execute()
+    )
+    saved = (ins.data or [{}])[0]
+    try:
+        supabase.table("conversations").update({"updated_at": now_iso}).eq("id", conv_id).execute()
+    except APIError:
+        pass
+
+    return ShareExperienceResponse(
+        shared=True,
+        conversation_id=conv_id,
+        message_id=saved.get("id") or msg_id,
+        conversation_title=conv.get("title") or "Family Group",
+    )

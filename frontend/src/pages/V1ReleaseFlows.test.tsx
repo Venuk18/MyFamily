@@ -12,6 +12,7 @@ const getProactiveSuggestionMock = vi.fn();
 const listProactiveConversationsMock = vi.fn();
 const getProactiveConversationMessagesMock = vi.fn();
 const askFamilyAssistantMock = vi.fn();
+const getProactiveHomeBriefMock = vi.fn();
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
@@ -29,6 +30,7 @@ vi.mock("../lib/api", async () => {
     listProactiveConversations: (...args: unknown[]) => listProactiveConversationsMock(...args),
     getProactiveConversationMessages: (...args: unknown[]) => getProactiveConversationMessagesMock(...args),
     askFamilyAssistant: (...args: unknown[]) => askFamilyAssistantMock(...args),
+    getProactiveHomeBrief: (...args: unknown[]) => getProactiveHomeBriefMock(...args),
   };
 });
 
@@ -43,6 +45,16 @@ describe("V1 Release Persistence & Floating Companion", () => {
     ]);
     getProactiveSuggestionMock.mockResolvedValue({ family_id: "fam-1", suggestion: null });
     listProactiveConversationsMock.mockResolvedValue([]);
+    getProactiveHomeBriefMock.mockResolvedValue({
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      total_unread_messages: 0,
+      headline: "Paused",
+      primary_action: "assistant",
+      dismiss_key: "k0",
+      suppressed_reason: "proactive_disabled",
+    });
+    sessionStorage.clear();
   });
 
   afterEach(() => {
@@ -127,6 +139,39 @@ describe("V1 Release Persistence & Floating Companion", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Try 3D Rock-Paper-Scissors!/i)).toBeInTheDocument();
+    });
+  });
+
+  it("shows proactive home brief popup on login and dismisses cleanly without repeating", async () => {
+    getProactiveHomeBriefMock.mockResolvedValue({
+      family_id: "fam-1",
+      family_name: "The Sharmas",
+      total_unread_messages: 5,
+      headline: "You have 5 unread messages. Want me to catch you up?",
+      primary_action: "catchup",
+      dismiss_key: "home_brief:unread:5",
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <FloatingCompanion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(/You have 5 unread messages\. Want me to catch you up\?/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Catch Up/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /View Messages/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Dismiss home assistant popup/i }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/You have 5 unread messages\. Want me to catch you up\?/i),
+      ).not.toBeInTheDocument();
     });
   });
 });

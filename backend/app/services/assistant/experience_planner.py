@@ -27,6 +27,8 @@ class ExperiencePlan:
     requested_rounds: int | None = None
     requested_difficulty: Literal["easy", "medium", "challenging"] | None = None
     requested_category: str | None = None
+    requested_language: str | None = None
+    requested_age_group: str | None = None
     require_different_mechanic: bool = False
     clarification_required: bool = False
     clarification_question: str | None = None
@@ -82,6 +84,37 @@ def _extract_game_category(text: str) -> str | None:
     return None
 
 
+def _extract_language(text: str) -> str | None:
+    for lang in (
+        "telugu",
+        "hindi",
+        "tamil",
+        "kannada",
+        "malayalam",
+        "marathi",
+        "gujarati",
+        "bengali",
+        "punjabi",
+        "odia",
+        "english",
+    ):
+        if lang in text:
+            return lang.capitalize()
+    return None
+
+
+def _extract_age_group(text: str) -> str | None:
+    if any(k in text for k in ("grandparent", "senior", "elder")):
+        return "multigenerational (grandparents & family)"
+    if any(k in text for k in ("kid", "child", "children")):
+        return "kids & family"
+    if "teen" in text:
+        return "teens & young adults"
+    if "all ages" in text:
+        return "all ages"
+    return None
+
+
 def _wants_different_proposal(text: str) -> bool:
     return any(
         p in text
@@ -111,6 +144,8 @@ def plan_experience(
     rounds = _extract_rounds(lowered)
     difficulty = _extract_difficulty(lowered)
     category_hint = _extract_game_category(lowered)
+    language_hint = _extract_language(lowered)
+    age_hint = _extract_age_group(lowered)
     wants_different = _wants_different_proposal(lowered)
 
     if intent_info.clarification_required and intent_info.clarification_question:
@@ -140,8 +175,10 @@ def plan_experience(
         rounds is not None
         or difficulty is not None
         or wants_different
+        or language_hint is not None
+        or age_hint is not None
         or intent_info.requested_group_size is not None
-        or any(p in lowered for p in ("make it", "change it", "more interesting", "suitable for"))
+        or any(p in lowered for p in ("make it", "change it", "more interesting", "suitable for", "rule", "rules"))
     ):
         return ExperiencePlan(
             intent="followup",
@@ -152,6 +189,8 @@ def plan_experience(
             requested_rounds=rounds,
             requested_difficulty=difficulty,
             requested_category=category_hint,
+            requested_language=language_hint,
+            requested_age_group=age_hint,
             require_different_mechanic=wants_different,
             requires_confirmation=True,
         )
@@ -166,6 +205,8 @@ def plan_experience(
             requested_rounds=rounds or 5,
             requested_difficulty=difficulty or "easy",
             requested_category=category_hint,
+            requested_language=language_hint,
+            requested_age_group=age_hint,
             requires_confirmation=True,
         )
 

@@ -15,15 +15,19 @@ from app.schemas_catchup import (
     AssistantDirectReplyResponse,
     AssistantExecuteRequest,
     AssistantExecuteResponse,
+    BondingInsightsResponse,
     FamilyMessageDraftRequest,
     FamilyMessageDraftResponse,
     ExperiencePreferencesResponse,
     ExperiencePreferencesUpdateRequest,
     ProactiveFeedbackRequest,
+    ProactiveHomeBriefResponse,
     ProactivePauseRequest,
     ProactiveSchedulerHealthResponse,
     ProactiveSchedulerRunResponse,
     ProactiveSuggestionResponse,
+    ShareExperienceRequest,
+    ShareExperienceResponse,
     StoryContributeRequest,
     StoryResponse,
 )
@@ -43,6 +47,7 @@ from app.services.assistant.proactive_companion import (
     pause_proactive_companion,
     persist_assistant_chat_turn,
     reply_to_assistant_conversation,
+    share_experience_to_family_group,
     start_new_assistant_session,
 )
 from app.services.assistant.proactive_scheduler import (
@@ -50,7 +55,9 @@ from app.services.assistant.proactive_scheduler import (
     run_proactive_scheduler_cycle,
 )
 from app.services.assistant.proactive_suggestions import (
+    build_proactive_home_brief,
     evaluate_proactive_suggestion,
+    get_bonding_insights,
     record_suggestion_feedback,
 )
 from app.services.assistant.story_service import contribute_to_story, list_family_stories
@@ -369,3 +376,45 @@ async def get_proactive_scheduler_health(
 ) -> ProactiveSchedulerHealthResponse:
     """Report background proactive scheduler status and recent runs."""
     return get_scheduler_health(supabase)
+
+
+@router.get("/proactive/home-brief", response_model=ProactiveHomeBriefResponse)
+async def get_proactive_home_brief(
+    timezone: str | None = Query(default=None, max_length=80),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> ProactiveHomeBriefResponse:
+    """Return a concise login/home brief for the floating assistant popup."""
+    return build_proactive_home_brief(
+        supabase,
+        user_id=current_user.id,
+        timezone_name=timezone,
+    )
+
+
+@router.post("/proactive/share-to-group", response_model=ShareExperienceResponse)
+async def post_share_experience_to_group(
+    payload: ShareExperienceRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> ShareExperienceResponse:
+    """Post a user-confirmed personal reflection/experience to their family group chat."""
+    return share_experience_to_family_group(
+        supabase,
+        user_id=current_user.id,
+        payload=payload,
+    )
+
+
+@router.get("/bonding/insights", response_model=BondingInsightsResponse)
+async def get_family_bonding_insights(
+    family_id: str = Query(min_length=1, max_length=120),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> BondingInsightsResponse:
+    """Return consent-aware family bonding participation and suggestion acceptance metrics."""
+    return get_bonding_insights(
+        supabase,
+        user_id=current_user.id,
+        family_id=family_id,
+    )

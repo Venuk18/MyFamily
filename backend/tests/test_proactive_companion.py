@@ -291,3 +291,104 @@ def test_assistant_chat_history_persists_across_sessions_and_isolates_users() ->
         ) == 2
     finally:
         app.dependency_overrides.clear()
+
+
+def test_v2_telugu_game_home_brief_share_to_group_and_bonding_insights() -> None:
+    reset_assistant_rate_limit()
+    reset_proposal_store()
+    fake = ActivitiesFakeSupabase()
+    fake.db["conversations"].append(
+        {
+            "id": "conv-fam-1",
+            "family_id": "fam-1",
+            "kind": "group",
+            "title": "The Sharmas Group",
+            "created_by": "user-1",
+        }
+    )
+    fake.db["conversation_participants"].append(
+        {"id": "cp-1", "conversation_id": "conv-fam-1", "user_id": "user-1", "last_read_at": "2026-12-27T00:00:00Z"}
+    )
+    fake.db["messages"].append(
+        {
+            "id": "msg-unread-1",
+            "conversation_id": "conv-fam-1",
+            "sender_id": "user-2",
+            "content": "Who is joining Sunday dinner?",
+            "created_at": "2026-12-28T10:00:00Z",
+        }
+    )
+    app.dependency_overrides[get_supabase_admin] = lambda: fake
+    try:
+        # 1. Home brief suppressed before opt-in, active after opt-in with unread count
+        b0 = client.get("/api/v1/assistant/proactive/home-brief", headers=_auth("token-owner"))
+        assert b0.status_code == 200
+        assert b0.json()["suppressed_reason"] == "proactive_disabled"
+
+        client.put(
+            "/api/v1/assistant/preferences",
+            headers=_auth("token-owner"),
+            json={"family_id": "fam-1", "proactive_enabled": True},
+        )
+        b1 = client.get("/api/v1/assistant/proactive/home-brief", headers=_auth("token-owner"))
+        assert b1.status_code == 200
+        assert b1.json()["total_unread_messages"] == 1
+        assert "1 unread message" in b1.json()["headline"]
+
+        # 2. Custom Telugu game for 5 people
+        telugu_game = json.dumps(
+            {
+                "title": "తెలుగు కుటుంబ అంచనా ఆట",
+                "description": "5 మంది కోసం సరదా తెలుగు ఆట",
+                "game_type": "telugu_guessing",
+                "max_participants": 5,
+                "instructions": ["ప్రశ్న చదివి సమాధానం ఎంచుకోండి."],
+                "rules": ["ప్రతి రౌండ్‌కు 100 పాయింట్లు."],
+                "questions": [
+                    {
+                        "round_number": 1,
+                        "prompt": "మా ఇంట్లో ఎవరు ప్రతి ఉదయం టీ చేస్తారు?",
+                        "response_type": "guessing",
+                        "options": ["నాన్న", "అమ్మ", "అర్జున్"],
+                        "correct_option_index": 1,
+                        "explanation": "అమ్మ!",
+                        "points": 100,
+                    }
+                ],
+            }
+        )
+        with patch(
+            "app.services.games_ai.call_sarvam_chat",
+            new=AsyncMock(return_value=(telugu_game, "sarvam-105b-conversations")),
+        ):
+            g_res = client.post(
+                "/api/v1/assistant/chat",
+                headers=_auth("token-owner"),
+                json={"family_id": "fam-1", "question": "Create a Telugu family guessing game for five people."},
+            )
+        assert g_res.status_code == 200
+        assert g_res.json()["game_proposal"]["max_participants"] == 5
+
+        # 3. Share experience to family group requires confirmation
+        unconfirmed = client.post(
+            "/api/v1/assistant/proactive/share-to-group",
+            headers=_auth("token-owner"),
+            json={"family_id": "fam-1", "content": "Had a wonderful walk today!", "confirmed": False},
+        )
+        assert unconfirmed.status_code == 400
+
+        shared = client.post(
+            "/api/v1/assistant/proactive/share-to-group",
+            headers=_auth("token-owner"),
+            json={"family_id": "fam-1", "content": "Had a wonderful walk today!", "confirmed": True},
+        )
+        assert shared.status_code == 200
+        assert shared.json()["shared"] is True
+        assert any(m["content"] == "Had a wonderful walk today!" for m in fake.db["messages"])
+
+        # 4. Consent-aware bonding insights
+        ins = client.get("/api/v1/assistant/bonding/insights?family_id=fam-1", headers=_auth("token-owner"))
+        assert ins.status_code == 200
+        assert ins.json()["consent_enabled"] is True
+    finally:
+        app.dependency_overrides.clear()
