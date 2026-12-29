@@ -145,8 +145,19 @@ from fastapi import Response
 from postgrest.exceptions import APIError
 from supabase import Client
 from app.config import get_settings
-from app.services.sarvam import SUPPORTED_TTS_LANGUAGES, call_sarvam_tts, detect_tts_language
+from app.services.sarvam import (
+    LANGUAGE_CAPABILITY_REGISTRY,
+    SUPPORTED_TRANSLATION_LANGUAGES,
+    SUPPORTED_TTS_LANGUAGES,
+    call_sarvam_translate,
+    call_sarvam_tts,
+    detect_tts_language,
+    is_likely_same_language,
+    normalize_language_code,
+    normalize_translation_language,
+)
 from app.supabase_client import get_supabase_admin
+import base64
 
 MAX_TTS_CHARS = 2500
 MAX_TTS_CACHE_ITEMS = 100
@@ -162,6 +173,7 @@ class SynthesizeRequest(BaseModel):
     message_id: str
     text: str | None = None
     language_code: str | None = None
+    target_language: str | None = None
 
 
 @router.post("/synthesize")
@@ -171,8 +183,11 @@ async def synthesize_voice(
     supabase: Client = Depends(get_supabase_admin),
 ) -> Response:
     """
-    Generate speech (WAV) for an authorized message in its original language.
-    Loads authoritative message text from the database and caches by content hash.
+    Generate speech (WAV) for an authorized message.
+    - When `target_language` is supplied and differs from the message's language,
+      translates FIRST (cached, strictly authorized) and synthesizes the TRANSLATED
+      text with the matching `target_language` voice code.
+    - Otherwise synthesizes the original message in its detected/requested language.
     """
     _enforce_rate_limit(current_user.id)
 
@@ -209,7 +224,7 @@ async def synthesize_voice(
         )
 
     authoritative_text = (msg_row.get("content") or "").strip()
-    if payload.text is not None and payload.text.strip() != authoritative_text:
+    if payload.text is not None and not payload.target_language and payload.text.strip() != authoritative_text:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Submitted text does not match the authorized message content.",
@@ -226,19 +241,80 @@ async def synthesize_voice(
             detail=f"Message exceeds the {MAX_TTS_CHARS}-character TTS limit.",
         )
 
-    requested_lang = (payload.language_code or "").strip()
-    if not requested_lang or requested_lang.lower() == "auto":
-        resolved_lang = detect_tts_language(authoritative_text)
-    elif requested_lang in SUPPORTED_TTS_LANGUAGES:
-        resolved_lang = requested_lang
+    settings = get_settings()
+    orig_lang = detect_tts_language(authoritative_text)
+    text_to_speak = authoritative_text
+    audio_mode = "original"
+    translated_b64: str | None = None
+
+    raw_target = (payload.target_language or "").strip()
+    if raw_target and raw_target.lower() != "auto":
+        norm_target = normalize_language_code(raw_target)
+        if norm_target not in SUPPORTED_TTS_LANGUAGES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Spoken playback is not currently supported for '{raw_target}'. Try English or Hindi audio.",
+            )
+        if not is_likely_same_language(authoritative_text, norm_target):
+            # Translate FIRST so we NEVER synthesize the original English when Telugu playback was requested
+            orig_hash = hashlib.sha256(authoritative_text.encode("utf-8")).hexdigest()
+            tr_key = (
+                msg_row["id"],
+                orig_hash,
+                orig_lang,
+                norm_target,
+                "auto-route",
+            )
+            if tr_key in _translation_cache:
+                _translation_cache.move_to_end(tr_key)
+                translated_text, detected_source = _translation_cache[tr_key]
+            else:
+                try:
+                    translated_text, detected_source = await call_sarvam_translate(
+                        authoritative_text,
+                        norm_target,
+                        source_language="auto",
+                    )
+                except SarvamConfigError as exc:
+                    raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+                except SarvamRateLimitError as exc:
+                    raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+                except SarvamTimeoutError as exc:
+                    raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+                except SarvamMalformedResponseError as exc:
+                    raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+                except SarvamAPIError as exc:
+                    raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+                _translation_cache[tr_key] = (translated_text, detected_source)
+                if len(_translation_cache) > MAX_TRANSLATION_CACHE_ITEMS:
+                    _translation_cache.popitem(last=False)
+
+            text_to_speak = translated_text
+            orig_lang = detected_source
+            audio_mode = "translated"
+            translated_b64 = base64.urlsafe_b64encode(translated_text.encode("utf-8")).decode("ascii")
+        resolved_lang = norm_target
     else:
+        requested_lang = (payload.language_code or "").strip()
+        if not requested_lang or requested_lang.lower() == "auto":
+            resolved_lang = normalize_language_code(orig_lang)
+        else:
+            norm_req = normalize_language_code(requested_lang)
+            if norm_req in SUPPORTED_TTS_LANGUAGES:
+                resolved_lang = norm_req
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Unsupported TTS language '{requested_lang}'.",
+                )
+
+    if resolved_lang not in SUPPORTED_TTS_LANGUAGES:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Unsupported TTS language '{requested_lang}'.",
+            detail=f"Spoken playback is not currently supported for '{resolved_lang}'.",
         )
 
-    settings = get_settings()
-    text_hash = hashlib.sha256(authoritative_text.encode("utf-8")).hexdigest()
+    text_hash = hashlib.sha256(text_to_speak.encode("utf-8")).hexdigest()
     cache_key = (
         msg_row["id"],
         text_hash,
@@ -247,16 +323,23 @@ async def synthesize_voice(
         settings.sarvam_tts_speaker,
     )
 
+    resp_headers = {
+        "X-Detected-Language": resolved_lang,
+        "X-Synthesized-Language": resolved_lang,
+        "X-Original-Language": orig_lang,
+        "X-Audio-Mode": audio_mode,
+        "Access-Control-Expose-Headers": "X-Detected-Language, X-Synthesized-Language, X-Original-Language, X-Audio-Mode, X-TTS-Cache, X-Translated-Text-B64",
+    }
+    if translated_b64:
+        resp_headers["X-Translated-Text-B64"] = translated_b64
+
     if cache_key in _tts_audio_cache:
         _tts_audio_cache.move_to_end(cache_key)
-        return Response(
-            content=_tts_audio_cache[cache_key],
-            media_type="audio/wav",
-            headers={"X-Detected-Language": resolved_lang, "X-TTS-Cache": "HIT"},
-        )
+        resp_headers["X-TTS-Cache"] = "HIT"
+        return Response(content=_tts_audio_cache[cache_key], media_type="audio/wav", headers=resp_headers)
 
     try:
-        audio_bytes = await call_sarvam_tts(authoritative_text, resolved_lang)
+        audio_bytes = await call_sarvam_tts(text_to_speak, resolved_lang)
     except SarvamConfigError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except SarvamRateLimitError as exc:
@@ -272,18 +355,9 @@ async def synthesize_voice(
     if len(_tts_audio_cache) > MAX_TTS_CACHE_ITEMS:
         _tts_audio_cache.popitem(last=False)
 
-    return Response(
-        content=audio_bytes,
-        media_type="audio/wav",
-        headers={"X-Detected-Language": resolved_lang, "X-TTS-Cache": "MISS"},
-    )
+    resp_headers["X-TTS-Cache"] = "MISS"
+    return Response(content=audio_bytes, media_type="audio/wav", headers=resp_headers)
 
-
-from app.services.sarvam import (
-    SUPPORTED_TRANSLATION_LANGUAGES,
-    call_sarvam_translate,
-    normalize_translation_language,
-)
 
 MAX_TRANSLATION_CACHE_ITEMS = 200
 _translation_cache: OrderedDict[tuple[str, str, str, str, str], tuple[str, str]] = OrderedDict()
@@ -305,6 +379,7 @@ class TranslateResponse(BaseModel):
     original_language: str
     translated_text: str
     target_language: str
+    skipped_same_language: bool = False
     status: str = "ok"
 
 
@@ -316,6 +391,7 @@ async def translate_message(
 ) -> TranslateResponse:
     """
     Translate an authorized database message on demand into the requested target language.
+    Skips unnecessary provider calls when already in the target language.
     Never modifies the original database message.
     """
     _enforce_rate_limit(current_user.id)
@@ -366,22 +442,40 @@ async def translate_message(
             detail="Message has no text to translate.",
         )
 
+    detected_hint = detect_tts_language(original_text)
     settings = get_settings()
-    max_chars = 2000 if settings.sarvam_translate_model.startswith("sarvam-translate") else 1000
+    uses_st_v1 = (
+        norm_target not in ("en-IN", "te-IN", "hi-IN", "ta-IN", "kn-IN", "ml-IN", "bn-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN")
+        or detected_hint not in ("en-IN", "te-IN", "hi-IN", "ta-IN", "kn-IN", "ml-IN", "bn-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN")
+        or (detected_hint != "en-IN" and norm_target != "en-IN")
+        or "http://" in original_text.lower()
+        or "https://" in original_text.lower()
+    )
+    max_chars = 2000 if (uses_st_v1 or settings.sarvam_translate_model.startswith("sarvam-translate")) else 1000
     if len(original_text) > max_chars:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Message exceeds the {max_chars}-character translation limit.",
         )
 
+    if is_likely_same_language(original_text, norm_target):
+        return TranslateResponse(
+            message_id=msg_row["id"],
+            original_text=original_text,
+            original_language=detected_hint,
+            translated_text=original_text,
+            target_language=norm_target,
+            skipped_same_language=True,
+            status="ok",
+        )
+
     text_hash = hashlib.sha256(original_text.encode("utf-8")).hexdigest()
-    detected_hint = detect_tts_language(original_text)
     cache_key = (
         msg_row["id"],
         text_hash,
         detected_hint,
         norm_target,
-        settings.sarvam_translate_model,
+        "auto-route",
     )
 
     if cache_key in _translation_cache:
@@ -425,3 +519,117 @@ async def translate_message(
         target_language=norm_target,
         status="ok",
     )
+
+
+class SynthesizeTextRequest(BaseModel):
+    text: str
+    language_code: str | None = None
+    context_key: str = "summary"
+
+
+class TranslationFeedbackRequest(BaseModel):
+    message_id: str
+    target_language: str
+    reason: str = "inaccurate"
+
+
+def _normalize_tts_language(code: str) -> str:
+    # Sarvam bulbul:v3 / bulbul:v4-flash require `od-IN` (NOT `or-IN`!)
+    return normalize_language_code(code)
+
+
+@router.get("/languages")
+async def get_language_capabilities() -> dict:
+    """
+    Live-verified per-feature language capability registry for MyFamily.
+    Reports detection, translation, STT, TTS, AI Companion, and Catch-Up support per language.
+    """
+    return {"languages": LANGUAGE_CAPABILITY_REGISTRY}
+
+
+@router.post("/synthesize-text")
+async def synthesize_arbitrary_text(
+    payload: SynthesizeTextRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    """
+    Generate speech (WAV) for a translated message, Catch-Up summary, section highlight,
+    or AI Companion response in the user's preferred language. Never logs text content.
+    """
+    _enforce_rate_limit(current_user.id)
+
+    clean_text = payload.text.strip()
+    if not clean_text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Text is required for speech synthesis.")
+    if len(clean_text) > MAX_TTS_CHARS:
+        clean_text = clean_text[:MAX_TTS_CHARS]
+
+    requested_lang = _normalize_tts_language(payload.language_code or "")
+    if not requested_lang or requested_lang.lower() == "auto":
+        resolved_lang = detect_tts_language(clean_text)
+    elif requested_lang in SUPPORTED_TTS_LANGUAGES:
+        resolved_lang = requested_lang
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Speech synthesis is not currently supported for '{payload.language_code}'.",
+        )
+
+    settings = get_settings()
+    text_hash = hashlib.sha256(clean_text.encode("utf-8")).hexdigest()
+    cache_key = (
+        f"txt:{current_user.id}:{payload.context_key[:24]}",
+        text_hash,
+        resolved_lang,
+        settings.sarvam_tts_model,
+        settings.sarvam_tts_speaker,
+    )
+
+    if cache_key in _tts_audio_cache:
+        _tts_audio_cache.move_to_end(cache_key)
+        return Response(
+            content=_tts_audio_cache[cache_key],
+            media_type="audio/wav",
+            headers={"X-Detected-Language": resolved_lang, "X-TTS-Cache": "HIT"},
+        )
+
+    try:
+        audio_bytes = await call_sarvam_tts(clean_text, resolved_lang)
+    except SarvamConfigError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except SarvamRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except SarvamTimeoutError as exc:
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+    except SarvamMalformedResponseError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except SarvamAPIError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    _tts_audio_cache[cache_key] = audio_bytes
+    if len(_tts_audio_cache) > MAX_TTS_CACHE_ITEMS:
+        _tts_audio_cache.popitem(last=False)
+
+    return Response(
+        content=audio_bytes,
+        media_type="audio/wav",
+        headers={"X-Detected-Language": resolved_lang, "X-TTS-Cache": "MISS"},
+    )
+
+
+@router.post("/translate-feedback")
+async def report_translation_feedback(
+    payload: TranslationFeedbackRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> dict[str, str]:
+    """Accept lightweight feedback when a user reports an inaccurate translation (no private text logged)."""
+    _enforce_rate_limit(current_user.id)
+    import logging
+
+    logging.getLogger(__name__).info(
+        "Translation feedback received: user=%s target=%s reason=%s",
+        current_user.id,
+        payload.target_language[:12],
+        payload.reason[:40],
+    )
+    return {"status": "received"}

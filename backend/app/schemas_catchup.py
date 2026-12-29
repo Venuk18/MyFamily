@@ -44,6 +44,7 @@ class CatchUpSummaryRequest(BaseModel):
     user_name: str = Field(default="Arjun Sharma", min_length=1, max_length=120)
     days_away: int = Field(default=3, ge=0, le=365)
     simulated_unread_count: int | None = Field(default=None, ge=0)
+    output_language: str = Field(default="en-IN", max_length=20)
     messages: list[CatchUpMessageInput] = Field(default_factory=list)
 
 
@@ -123,6 +124,7 @@ class CatchUpAskRequest(BaseModel):
     conversation_title: str = Field(min_length=1, max_length=120)
     question: str = Field(min_length=2, max_length=600)
     user_name: str = Field(default="Arjun Sharma", min_length=1, max_length=120)
+    output_language: str = Field(default="en-IN", max_length=20)
     messages: list[CatchUpMessageInput] = Field(default_factory=list)
 
 
@@ -262,6 +264,7 @@ class AssistantChatRequest(BaseModel):
     history: list[AssistantHistoryTurn] = Field(default_factory=list, max_length=12)
     timezone: str | None = Field(default=None, max_length=80)
     proposal_id: str | None = Field(default=None, max_length=120)
+    output_language: str | None = Field(default=None, max_length=20)
 
 
 class FamilyMessageDraftRequest(BaseModel):

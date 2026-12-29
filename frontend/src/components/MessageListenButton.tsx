@@ -1,17 +1,40 @@
 import { useEffect } from "react";
 import { Loader2, Pause, Play, RefreshCw, RotateCcw, Square, Volume2 } from "lucide-react";
 import { useTtsPlayerStore } from "../store/ttsPlayerStore";
+import type { PlaybackSpeed } from "../store/ttsPlayerStore";
 
 type MessageListenButtonProps = {
   messageId: string;
   text: string;
+  languageCode?: string;
+  /** When provided and differs from original text language, backend translates FIRST then speaks in targetLanguage! */
+  targetLanguage?: string;
+  useArbitraryText?: boolean;
+  label?: string;
+  large?: boolean;
+  onTranslatedPlay?: (translatedText: string, languageCode: string) => void;
 };
 
-export function MessageListenButton({ messageId, text }: MessageListenButtonProps) {
+const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25];
+
+export function MessageListenButton({
+  messageId,
+  text,
+  languageCode,
+  targetLanguage,
+  useArbitraryText = false,
+  label,
+  large = false,
+  onTranslatedPlay,
+}: MessageListenButtonProps) {
   const activeMessageId = useTtsPlayerStore((s) => s.activeMessageId);
   const status = useTtsPlayerStore((s) => s.status);
   const error = useTtsPlayerStore((s) => s.error);
+  const playbackSpeed = useTtsPlayerStore((s) => s.playbackSpeed);
+  const lastAudioMode = useTtsPlayerStore((s) => s.lastAudioMode);
+  const setPlaybackSpeed = useTtsPlayerStore((s) => s.setPlaybackSpeed);
   const playMessage = useTtsPlayerStore((s) => s.playMessage);
+  const playText = useTtsPlayerStore((s) => s.playText);
   const pause = useTtsPlayerStore((s) => s.pause);
   const resume = useTtsPlayerStore((s) => s.resume);
   const stop = useTtsPlayerStore((s) => s.stop);
@@ -29,23 +52,41 @@ export function MessageListenButton({ messageId, text }: MessageListenButtonProp
 
   if (!text.trim()) return null;
 
+  async function triggerPlay() {
+    if (useArbitraryText) {
+      await playText(messageId, text, languageCode);
+    } else {
+      const res = await playMessage(messageId, text, languageCode, targetLanguage);
+      if (res?.translatedText && targetLanguage) {
+        onTranslatedPlay?.(res.translatedText, targetLanguage);
+      }
+    }
+  }
+
+  function cycleSpeed() {
+    const idx = SPEEDS.indexOf(playbackSpeed);
+    const next = SPEEDS[(idx + 1) % SPEEDS.length];
+    setPlaybackSpeed(next);
+  }
+
   return (
-    <div className="msg-listen-wrap">
+    <div className={`msg-listen-wrap ${large ? "is-large" : ""}`}>
       {currentStatus === "loading" ? (
         <span className="msg-listen-pill" role="status" aria-live="polite">
           <Loader2 size={13} className="spin" />
-          <span>Generating...</span>
+          <span>{targetLanguage ? "Translating & preparing..." : "Generating..."}</span>
         </span>
       ) : currentStatus === "playing" ? (
-        <div className="msg-listen-controls">
+        <div className="msg-listen-controls" role="group" aria-label="Audio playback controls">
+          <span className="msg-speaking-dot" aria-label="Speaking" title={lastAudioMode === "translated" ? "Speaking translated text" : "Speaking"} />
           <button
             type="button"
-            className="msg-listen-btn"
+            className="msg-listen-btn is-playing"
             aria-label="Pause audio"
             title="Pause"
             onClick={pause}
           >
-            <Pause size={13} />
+            <Pause size={large ? 16 : 13} />
           </button>
           <button
             type="button"
@@ -54,11 +95,20 @@ export function MessageListenButton({ messageId, text }: MessageListenButtonProp
             title="Stop"
             onClick={stop}
           >
-            <Square size={12} />
+            <Square size={large ? 14 : 12} />
+          </button>
+          <button
+            type="button"
+            className="msg-speed-pill"
+            aria-label={`Playback speed ${playbackSpeed}x. Click to change`}
+            title="Change playback speed"
+            onClick={cycleSpeed}
+          >
+            {playbackSpeed}x
           </button>
         </div>
       ) : currentStatus === "paused" ? (
-        <div className="msg-listen-controls">
+        <div className="msg-listen-controls" role="group" aria-label="Audio paused controls">
           <button
             type="button"
             className="msg-listen-btn"
@@ -66,7 +116,7 @@ export function MessageListenButton({ messageId, text }: MessageListenButtonProp
             title="Resume"
             onClick={() => void resume()}
           >
-            <Play size={13} />
+            <Play size={large ? 16 : 13} />
           </button>
           <button
             type="button"
@@ -75,19 +125,40 @@ export function MessageListenButton({ messageId, text }: MessageListenButtonProp
             title="Stop"
             onClick={stop}
           >
-            <Square size={12} />
+            <Square size={large ? 14 : 12} />
+          </button>
+          <button
+            type="button"
+            className="msg-speed-pill"
+            aria-label={`Playback speed ${playbackSpeed}x. Click to change`}
+            title="Change playback speed"
+            onClick={cycleSpeed}
+          >
+            {playbackSpeed}x
           </button>
         </div>
       ) : currentStatus === "completed" ? (
-        <button
-          type="button"
-          className="msg-listen-btn"
-          aria-label="Replay message"
-          title="Replay"
-          onClick={() => void resume()}
-        >
-          <RotateCcw size={13} />
-        </button>
+        <div className="msg-listen-controls">
+          <button
+            type="button"
+            className="msg-listen-btn"
+            aria-label="Replay message"
+            title="Replay"
+            onClick={() => void resume()}
+          >
+            <RotateCcw size={large ? 16 : 13} />
+            {label && <span>Replay</span>}
+          </button>
+          <button
+            type="button"
+            className="msg-speed-pill"
+            aria-label={`Playback speed ${playbackSpeed}x. Click to change`}
+            title="Change playback speed"
+            onClick={cycleSpeed}
+          >
+            {playbackSpeed}x
+          </button>
+        </div>
       ) : currentStatus === "error" ? (
         <div className="msg-listen-error" role="alert">
           <span>{error ?? "Audio failed"}</span>
@@ -96,7 +167,7 @@ export function MessageListenButton({ messageId, text }: MessageListenButtonProp
             className="msg-listen-btn"
             aria-label="Retry audio"
             title="Retry"
-            onClick={() => void playMessage(messageId, text)}
+            onClick={() => void triggerPlay()}
           >
             <RefreshCw size={12} /> Retry
           </button>
@@ -104,12 +175,13 @@ export function MessageListenButton({ messageId, text }: MessageListenButtonProp
       ) : (
         <button
           type="button"
-          className="msg-listen-btn"
-          aria-label="Listen to message"
-          title="Listen"
-          onClick={() => void playMessage(messageId, text)}
+          className={`msg-listen-btn ${large ? "is-large-btn" : ""}`}
+          aria-label={label || "Listen to message"}
+          title={label || "Listen"}
+          onClick={() => void triggerPlay()}
         >
-          <Volume2 size={14} />
+          <Volume2 size={large ? 18 : 14} />
+          {label && <span>{label}</span>}
         </button>
       )}
     </div>

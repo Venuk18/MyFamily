@@ -27,9 +27,11 @@ from app.schemas_catchup import (
     UpcomingPlanItem,
 )
 from app.services.sarvam import (
+    LANGUAGE_LABELS_NATIVE,
     SarvamMalformedResponseError,
     call_sarvam_chat,
     call_sarvam_json_with_retry,
+    normalize_language_code,
 )
 
 logger = logging.getLogger(__name__)
@@ -321,10 +323,21 @@ async def _summarize_batch(
         "}"
     )
 
+    lang_code = normalize_language_code(request.output_language or "en-IN")
+    output_lang_label = LANGUAGE_LABELS_NATIVE.get(lang_code, "English")
+    lang_instruction = (
+        f"IMPORTANT: Write ALL user-facing text values (headline, summary, highlight titles/summaries, decisions, "
+        f"action item tasks, upcoming plan titles, family moments, suggested_followups) naturally in {output_lang_label}. "
+        f"Use warm, natural conversational phrasing and preserve family honorifics, personal names, dates, numbers, URLs, emojis, and exact `source_message_ids` unchanged.\n"
+        if not lang_code.lower().startswith("en")
+        else ""
+    )
+
     user_prompt = (
         f"User returning: {request.user_name} (away for {request.days_away} days).\n"
         f"Conversation: {request.conversation_title} ({len(batch)} messages in this batch).\n"
-        f"Requested mode: {request.mode}. {mode_guidance}\n\n"
+        f"Requested mode: {request.mode}. {mode_guidance}\n"
+        f"{lang_instruction}\n"
         f"--- BEGIN UNTRUSTED CONVERSATION DATA ---\n{transcript}\n--- END UNTRUSTED CONVERSATION DATA ---"
     )
 
@@ -491,10 +504,18 @@ async def answer_catchup_question(request: CatchUpAskRequest) -> CatchUpAskRespo
         '{"answer": "...", "found_in_messages": true, "source_message_ids": ["..."]}'
     )
 
+    ask_lang = normalize_language_code(request.output_language or "en-IN")
+    ask_lang_label = LANGUAGE_LABELS_NATIVE.get(ask_lang, "English")
+    ask_lang_note = (
+        f"Respond warmly and naturally in {ask_lang_label} (unless the user explicitly asked for another language in their question). Keep family honorifics, personal names, dates, numbers, URLs, emojis, and `source_message_ids` exact.\n"
+        if not ask_lang.lower().startswith("en")
+        else "If the user explicitly requests a language like Telugu or Hindi, respond naturally in that language while keeping names, dates, URLs, emojis, and `source_message_ids` exact.\n"
+    )
     user_prompt = (
         f"User asking: {request.user_name}\n"
         f"Conversation: {request.conversation_title}\n"
-        f"Question: {request.question.strip()}\n\n"
+        f"Question: {request.question.strip()}\n"
+        f"{ask_lang_note}\n"
         f"--- BEGIN UNTRUSTED CONVERSATION DATA ---\n{transcript}\n--- END UNTRUSTED CONVERSATION DATA ---"
     )
 
@@ -742,6 +763,7 @@ async def answer_family_question(
     messages: list[CatchUpMessageInput],
     history: list[AssistantHistoryTurn] | None = None,
     timezone_name: str | None = None,
+    output_language: str | None = None,
 ) -> AssistantAnswerResult:
     """
     Proactive, context-aware Family AI Assistant grounded strictly in authorized family data.
@@ -839,6 +861,18 @@ async def answer_family_question(
         "}"
     )
 
+    effective_lang_code = normalize_language_code(output_language or "en-IN")
+    effective_lang_label = LANGUAGE_LABELS_NATIVE.get(effective_lang_code, "English")
+    lang_directive = (
+        f"\nPREFERRED RESPONSE LANGUAGE: {effective_lang_label}.\n"
+        f"Unless the user explicitly asks to reply in another language, write `reply`, `findings[].text`, "
+        f"`activity_proposal` titles/descriptions/instructions/rules, `task_proposal` titles/descriptions, "
+        f"and `suggested_followups` warmly and naturally in {effective_lang_label}. "
+        f"Preserve names, honorifics, dates, numbers, links, emojis, and exact `source_message_ids`.\n"
+        if not effective_lang_code.lower().startswith("en")
+        else ""
+    )
+
     user_prompt = (
         f"Group: {family_name} (type={group_kind}, members={member_count})\n"
         f"Description: {family_description or 'None'}\n"
@@ -847,6 +881,7 @@ async def answer_family_question(
         f"Existing Family Tasks:\n{tasks_summary or '(None recorded yet.)'}\n"
         f"Existing Multiplayer Games:\n{games_summary or '(None recorded yet.)'}\n"
         + (f"Explicit User Preferences: {preferences_summary}\n" if preferences_summary else "")
+        + lang_directive
         + f"Detected Intent Hint: {intent_hint or 'general'}"
         + (f" (requested_group_size={requested_group_size})" if requested_group_size else "")
         + "\n"

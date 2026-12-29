@@ -29,6 +29,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { CompanionOrb } from "../components/CompanionOrb";
 import type { CompanionState } from "../components/CompanionOrb";
 import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
+import { MessageListenButton } from "../components/MessageListenButton";
 import { useAuth } from "../context/AuthContext";
 import { AssistantPreferencesDrawer } from "../features/assistant/AssistantPreferencesDrawer";
 import { AudiencePickerCard } from "../features/assistant/AudiencePickerCard";
@@ -37,6 +38,7 @@ import { FamilyMessageComposer } from "../features/assistant/FamilyMessageCompos
 import { StoryLibraryPanel } from "../features/assistant/StoryLibraryPanel";
 import {
   askFamilyAssistant,
+  getMyProfile,
   completeFamilyTask,
   createFamilyActivity,
   createFamilyTask,
@@ -207,6 +209,12 @@ export function FamilyAssistantPage() {
     queryFn: listFamilies,
   });
 
+  const profileQuery = useQuery({
+    queryKey: ["my-profile"],
+    queryFn: getMyProfile,
+  });
+  const preferredLanguage = profileQuery.data?.preferred_language ?? "en-IN";
+
   const families = familiesQuery.data ?? [];
   const selectedFamily = families.find((f) => f.id === activeFamilyId) ?? families[0] ?? null;
   const [sessionAudienceId, setSessionAudienceId] = useState<string | null>(null);
@@ -317,9 +325,11 @@ export function FamilyAssistantPage() {
       history: AssistantHistoryTurn[];
       proposalId?: string | null;
     }) =>
-      history.length > 0 || proposalId
-        ? askFamilyAssistant(familyId || null, question, { history, proposalId })
-        : askFamilyAssistant(familyId || null, question),
+      askFamilyAssistant(familyId || null, question, {
+        ...(history.length > 0 ? { history } : {}),
+        ...(proposalId ? { proposalId } : {}),
+        outputLanguage: preferredLanguage,
+      }),
     onSuccess: (result, variables) => {
       const bucketKey = variables.familyId || "__general__";
       const turnId = `turn-${Date.now()}`;
@@ -802,6 +812,8 @@ export function FamilyAssistantPage() {
             <div className="nexa-voice-mic-hero">
               <VoiceMicRecorder
                 disabled={askMutation.isPending}
+                preferredLanguage={preferredLanguage}
+                large
                 onStatusChange={setVoiceStatus}
                 onTranscribed={(text) => {
                   setQuestionInput((prev) => (prev ? `${prev} ${text}` : text));
@@ -917,6 +929,15 @@ export function FamilyAssistantPage() {
                       <span>Family AI Assistant · {turn.result.family_name}</span>
                     </div>
                     <p>{sanitizeAssistantText(turn.result.reply)}</p>
+                    <div style={{ marginTop: 6 }}>
+                      <MessageListenButton
+                        messageId={`asst-${turn.id}-${preferredLanguage}`}
+                        text={sanitizeAssistantText(turn.result.reply)}
+                        languageCode={preferredLanguage}
+                        useArbitraryText
+                        label="Listen"
+                      />
+                    </div>
 
                     {turn.result.confidence_note && (
                       <p className="muted-copy" style={{ fontSize: 11.5 }}>
@@ -1526,6 +1547,7 @@ export function FamilyAssistantPage() {
           />
           <VoiceMicRecorder
             disabled={askMutation.isPending}
+            preferredLanguage={preferredLanguage}
             onStatusChange={setVoiceStatus}
             onTranscribed={(text) => setQuestionInput((prev) => (prev ? `${prev} ${text}` : text))}
           />

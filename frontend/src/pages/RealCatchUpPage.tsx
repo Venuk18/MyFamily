@@ -24,8 +24,11 @@ import {
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { CompanionOrb } from "../components/CompanionOrb";
+import { MessageListenButton } from "../components/MessageListenButton";
 import { OccasionsPanel } from "../components/OccasionsPanel";
 import { PollsPanel } from "../components/PollsPanel";
+import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
+import { getCatchUpStrings } from "../lib/i18n";
 import {
   authorizedCatchUpAsk,
   authorizedCatchUpSummary,
@@ -33,6 +36,7 @@ import {
   listConversationMessages,
   listFamilies,
   listMyConversations,
+  SUPPORTED_LANGUAGES,
 } from "../lib/api";
 import type { CatchUpPeriod, MessageRecord } from "../lib/api";
 import type {
@@ -93,6 +97,7 @@ export function RealCatchUpPage() {
   const [selectedConvId, setSelectedConvId] = useState(initialConv);
   const [activeTab, setActiveTab] = useState<ActiveTab>("quick");
   const [selectedPeriod, setSelectedPeriod] = useState<CatchUpPeriod>("since_last_visit");
+  const [outputLanguageOverride, setOutputLanguageOverride] = useState<string | null>(null);
   const [questionInput, setQuestionInput] = useState("");
   const [qaHistory, setQaHistory] = useState<CatchUpAskResponse[]>([]);
   const [draftPoll, setDraftPoll] = useState<{
@@ -109,6 +114,8 @@ export function RealCatchUpPage() {
   const activeFamilyName =
     familiesQuery.data?.find((f) => f.id === activeFamilyId)?.name ?? activeConv?.title ?? "Your Family";
   const preferredLanguage = profileQuery.data?.preferred_language ?? "en-IN";
+  const outputLanguage = outputLanguageOverride ?? preferredLanguage;
+  const cuStr = getCatchUpStrings(outputLanguage);
 
   useEffect(() => {
     if (activeConv && activeConv.id !== selectedConvId) {
@@ -125,18 +132,20 @@ export function RealCatchUpPage() {
   const messages = messagesQuery.data ?? [];
 
   const summaryMutation = useMutation({
-    mutationFn: ({ mode, period }: { mode: CatchUpMode; period: CatchUpPeriod }) =>
+    mutationFn: ({ mode, period, lang }: { mode: CatchUpMode; period: CatchUpPeriod; lang: string }) =>
       authorizedCatchUpSummary(
         activeConv!.id,
         mode,
         period === "last_7_days" ? 7 : period === "yesterday" ? 1 : 3,
         period,
+        undefined,
+        lang,
       ) as Promise<CatchUpSummaryResponse>,
   });
 
   const askMutation = useMutation({
     mutationFn: (question: string) =>
-      authorizedCatchUpAsk(activeConv!.id, question) as Promise<CatchUpAskResponse>,
+      authorizedCatchUpAsk(activeConv!.id, question, outputLanguage) as Promise<CatchUpAskResponse>,
     onSuccess: (data) => {
       setQaHistory((prev) => [data, ...prev]);
       setQuestionInput("");
@@ -147,15 +156,15 @@ export function RealCatchUpPage() {
     if (!activeConv) return;
     setActiveTab(mode);
     setSelectedPeriod(period);
-    summaryMutation.mutate({ mode, period });
+    summaryMutation.mutate({ mode, period, lang: outputLanguage });
   }
 
   useEffect(() => {
     if (activeConv?.id && activeTab !== "ask" && messages.length > 0) {
-      summaryMutation.mutate({ mode: activeTab, period: selectedPeriod });
+      summaryMutation.mutate({ mode: activeTab, period: selectedPeriod, lang: outputLanguage });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeConv?.id, activeTab, selectedPeriod, messages.length]);
+  }, [activeConv?.id, activeTab, selectedPeriod, outputLanguage, messages.length]);
 
   function handleNavigateToSource(messageId: string) {
     if (!activeConv) return;
@@ -271,6 +280,21 @@ export function RealCatchUpPage() {
             </select>
           </label>
 
+          <label className="catchup-select-wrap">
+            <span>Language</span>
+            <select
+              aria-label="Summary language"
+              value={outputLanguage}
+              onChange={(e) => setOutputLanguageOverride(e.target.value)}
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
           <div className="catchup-tabs" role="tablist" aria-label="Catch-Up mode">
             {(
               [
@@ -316,7 +340,7 @@ export function RealCatchUpPage() {
           <div className="mf-caught-up-row">
             <CompanionOrb state="idle" size="md" label="MyFamily Catch-Up Companion" />
             <div className="mf-caught-up-copy">
-              <strong>You&apos;re all caught up!</strong>
+              <strong>{cuStr.allCaughtUpTitle}</strong>
               <p>
                 Nothing unread in {activeConv.title}. Revisit Today, Yesterday, or Last 7 Days
                 anytime.
@@ -350,7 +374,7 @@ export function RealCatchUpPage() {
       {!activeConv || messages.length === 0 ? (
         <div className="panel catchup-empty">
           <CompanionOrb state="idle" size="md" label="MyFamily Companion" />
-          <h3>No conversation history yet</h3>
+          <h3>{cuStr.noHistoryTitle}</h3>
           <p>
             Start a family conversation and I&apos;ll organize highlights, confirmed decisions,
             plans, and action items for you.
@@ -377,7 +401,7 @@ export function RealCatchUpPage() {
           <button
             type="button"
             className="button button-dark"
-            onClick={() => summaryMutation.mutate({ mode: activeTab, period: selectedPeriod })}
+            onClick={() => summaryMutation.mutate({ mode: activeTab, period: selectedPeriod, lang: outputLanguage })}
           >
             <RefreshCw size={15} /> Retry
           </button>
@@ -391,7 +415,7 @@ export function RealCatchUpPage() {
               <button
                 type="button"
                 className="button button-outline retry-btn"
-                onClick={() => summaryMutation.mutate({ mode: activeTab, period: selectedPeriod })}
+                onClick={() => summaryMutation.mutate({ mode: activeTab, period: selectedPeriod, lang: outputLanguage })}
               >
                 <RefreshCw size={13} /> Retry
               </button>
@@ -402,7 +426,7 @@ export function RealCatchUpPage() {
           <section className="panel mf-cu-overview">
             <div className="mf-cu-overview-head">
               <div>
-                <span className="mf-cu-eyebrow">Quick Overview</span>
+                <span className="mf-cu-eyebrow">{cuStr.quickOverview}</span>
                 <h2>{summaryData.headline}</h2>
               </div>
               <div className="mf-cu-badges">
@@ -417,15 +441,50 @@ export function RealCatchUpPage() {
               </div>
             </div>
             <p className="mf-cu-overview-text">{summaryData.summary}</p>
+            <div style={{ marginTop: 12, display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <MessageListenButton
+                messageId={`cu-full-${activeConv.id}-${selectedPeriod}-${outputLanguage}`}
+                text={`${summaryData.headline}. ${summaryData.summary}${
+                  keyHighlights.length > 0
+                    ? " " + keyHighlights.map((h) => `${h.title}: ${h.summary}`).join(". ")
+                    : ""
+                }${
+                  structuredDecisions.length > 0
+                    ? " " + structuredDecisions.map((d) => d.text).join(". ")
+                    : ""
+                }${
+                  actionItems.length > 0
+                    ? " " + actionItems.map((a) => a.task).join(". ")
+                    : ""
+                }${
+                  upcomingPlans.length > 0
+                    ? " " + upcomingPlans.map((p) => p.title).join(". ")
+                    : ""
+                }`}
+                languageCode={outputLanguage}
+                useArbitraryText
+                label={cuStr.listenToCatchUp}
+                large
+              />
+            </div>
           </section>
 
           {/* Key Highlights */}
           {keyHighlights.length > 0 && (
             <CollapsibleSection
-              title={`Key Highlights (${keyHighlights.length})`}
+              title={`${cuStr.keyHighlights} (${keyHighlights.length})`}
               icon={<Sparkles size={16} />}
               defaultOpen
             >
+              <div style={{ marginBottom: 10 }}>
+                <MessageListenButton
+                  messageId={`cu-hl-${activeConv.id}-${outputLanguage}`}
+                  text={keyHighlights.map((h) => `${h.title}: ${h.summary}`).join(". ")}
+                  languageCode={outputLanguage}
+                  useArbitraryText
+                  label={cuStr.listenToSection}
+                />
+              </div>
               <div className="mf-cu-highlight-grid">
                 {keyHighlights.map((hl, idx) => (
                   <article key={idx} className="mf-cu-highlight-card">
@@ -458,7 +517,7 @@ export function RealCatchUpPage() {
           <div className="mf-cu-two-col">
             {/* Decisions Made */}
             <CollapsibleSection
-              title={`Decisions Made (${structuredDecisions.length})`}
+              title={`${cuStr.decisionsMade} (${structuredDecisions.length})`}
               icon={<CheckCircle2 size={16} />}
               defaultOpen
             >
@@ -466,10 +525,19 @@ export function RealCatchUpPage() {
                 <p className="muted-copy">No confirmed decisions or suggestions found in this period.</p>
               ) : (
                 <div className="mf-cu-list">
+                  <div style={{ marginBottom: 8 }}>
+                    <MessageListenButton
+                      messageId={`cu-dec-${activeConv.id}-${outputLanguage}`}
+                      text={structuredDecisions.map((d) => d.text).join(". ")}
+                      languageCode={outputLanguage}
+                      useArbitraryText
+                      label={cuStr.listenToSection}
+                    />
+                  </div>
                   {structuredDecisions.map((d, idx) => (
                     <div key={idx} className="mf-cu-item">
                       <span className={`mf-cu-status-pill ${d.status === "confirmed" ? "is-confirmed" : "is-suggestion"}`}>
-                        {d.status === "confirmed" ? "Confirmed" : "Suggestion"}
+                        {d.status === "confirmed" ? cuStr.confirmed : cuStr.suggestion}
                       </span>
                       <p>{d.text}</p>
                       <RealSourceRefs ids={d.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
@@ -481,7 +549,7 @@ export function RealCatchUpPage() {
 
             {/* Action Items */}
             <CollapsibleSection
-              title={`Action Items (${actionItems.length})`}
+              title={`${cuStr.actionItems} (${actionItems.length})`}
               icon={<ListChecks size={16} />}
               defaultOpen
             >
@@ -489,6 +557,15 @@ export function RealCatchUpPage() {
                 <p className="muted-copy">No explicit action items found.</p>
               ) : (
                 <div className="mf-cu-list">
+                  <div style={{ marginBottom: 8 }}>
+                    <MessageListenButton
+                      messageId={`cu-act-${activeConv.id}-${outputLanguage}`}
+                      text={actionItems.map((item) => item.task).join(". ")}
+                      languageCode={outputLanguage}
+                      useArbitraryText
+                      label={cuStr.listenToSection}
+                    />
+                  </div>
                   {actionItems.map((item, idx) => (
                     <div key={idx} className="mf-cu-item">
                       <p><strong>{item.task}</strong></p>
@@ -517,7 +594,7 @@ export function RealCatchUpPage() {
           <div className="mf-cu-two-col">
             {/* Upcoming Plans */}
             <CollapsibleSection
-              title={`Upcoming Plans (${upcomingPlans.length})`}
+              title={`${cuStr.upcomingPlans} (${upcomingPlans.length})`}
               icon={<Calendar size={16} />}
               defaultOpen
             >
@@ -525,6 +602,15 @@ export function RealCatchUpPage() {
                 <p className="muted-copy">No upcoming events mentioned in these messages.</p>
               ) : (
                 <div className="mf-cu-list">
+                  <div style={{ marginBottom: 8 }}>
+                    <MessageListenButton
+                      messageId={`cu-plans-${activeConv.id}-${outputLanguage}`}
+                      text={upcomingPlans.map((p) => `${p.title}${p.date_or_time ? `, ${p.date_or_time}` : ""}`).join(". ")}
+                      languageCode={outputLanguage}
+                      useArbitraryText
+                      label={cuStr.listenToSection}
+                    />
+                  </div>
                   {upcomingPlans.map((plan, idx) => (
                     <div key={idx} className="mf-cu-item">
                       <p><strong>{plan.title}</strong></p>
@@ -551,7 +637,7 @@ export function RealCatchUpPage() {
 
             {/* Questions Requiring Your Attention */}
             <CollapsibleSection
-              title={`Needs Your Attention (${attentionQuestions.length})`}
+              title={`${cuStr.needsAttention} (${attentionQuestions.length})`}
               icon={<HelpCircle size={16} />}
               defaultOpen
             >
@@ -559,6 +645,15 @@ export function RealCatchUpPage() {
                 <p className="muted-copy">No open questions waiting on you right now.</p>
               ) : (
                 <div className="mf-cu-list">
+                  <div style={{ marginBottom: 8 }}>
+                    <MessageListenButton
+                      messageId={`cu-q-${activeConv.id}-${outputLanguage}`}
+                      text={attentionQuestions.map((q) => q.text).join(". ")}
+                      languageCode={outputLanguage}
+                      useArbitraryText
+                      label={cuStr.listenToSection}
+                    />
+                  </div>
                   {attentionQuestions.map((q, idx) => (
                     <div key={idx} className="mf-cu-item">
                       <p>{q.text}</p>
@@ -581,11 +676,20 @@ export function RealCatchUpPage() {
           {/* Optional Family Moments (only when backed by actual messages) */}
           {familyMoments.length > 0 && (
             <CollapsibleSection
-              title={`Family Moments (${familyMoments.length})`}
+              title={`${cuStr.familyMoments} (${familyMoments.length})`}
               icon={<Heart size={16} />}
               defaultOpen
             >
               <div className="mf-cu-list">
+                <div style={{ marginBottom: 8 }}>
+                  <MessageListenButton
+                    messageId={`cu-mom-${activeConv.id}-${outputLanguage}`}
+                    text={familyMoments.map((m) => m.text).join(". ")}
+                    languageCode={outputLanguage}
+                    useArbitraryText
+                    label={cuStr.listenToSection}
+                  />
+                </div>
                 {familyMoments.map((m, idx) => (
                   <div key={idx} className="mf-cu-moment-card">
                     <p>{m.text}</p>
@@ -604,10 +708,12 @@ export function RealCatchUpPage() {
           <div className="panel-heading">
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <Sparkles size={16} className="mf-cu-accent-blue" aria-hidden="true" />
-              <h3>Ask MyFamily AI about {activeConv.title}</h3>
+              <h3>{cuStr.askHeading} · {activeConv.title}</h3>
             </div>
             <span className="grounding-pill">Grounded in {messages.length} messages</span>
           </div>
+
+          <p className="muted-copy" style={{ fontSize: 12.5, marginTop: 6 }}>{cuStr.speakQuestionHint}</p>
 
           <div className="suggested-questions" style={{ marginTop: 10 }}>
             {[...SUGGESTED_QUESTIONS, ...(summaryData?.suggested_followups ?? []).slice(0, 2)].map((q) => (
@@ -626,10 +732,16 @@ export function RealCatchUpPage() {
           <form className="ask-form" onSubmit={handleAskSubmit}>
             <input
               type="text"
-              placeholder="Ask anything or say 'Summarize this in Telugu'..."
+              placeholder={cuStr.askPlaceholder}
               value={questionInput}
               onChange={(e) => setQuestionInput(e.target.value)}
               disabled={askMutation.isPending}
+            />
+            <VoiceMicRecorder
+              disabled={askMutation.isPending}
+              preferredLanguage={outputLanguage}
+              large
+              onTranscribed={(text) => setQuestionInput((prev) => (prev ? `${prev} ${text}` : text))}
             />
             <button
               type="submit"
@@ -637,7 +749,7 @@ export function RealCatchUpPage() {
               disabled={askMutation.isPending || !questionInput.trim()}
             >
               {askMutation.isPending ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
-              {askMutation.isPending ? "Asking..." : "Ask AI"}
+              {askMutation.isPending ? "Asking..." : cuStr.askButton}
             </button>
           </form>
 
@@ -654,6 +766,15 @@ export function RealCatchUpPage() {
                 <article key={idx} className="qa-card">
                   <div className="qa-question">Q: {item.question}</div>
                   <p className="qa-answer">{item.answer}</p>
+                  <div style={{ margin: "6px 0" }}>
+                    <MessageListenButton
+                      messageId={`cu-qa-${activeConv.id}-${idx}-${outputLanguage}`}
+                      text={item.answer}
+                      languageCode={outputLanguage}
+                      useArbitraryText
+                      label={cuStr.listenToSection}
+                    />
+                  </div>
                   <RealSourceRefs ids={item.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
                 </article>
               ))}
@@ -667,7 +788,7 @@ export function RealCatchUpPage() {
         <div className="mf-festivals-polls-grid">
           <OccasionsPanel
             familyId={activeFamilyId}
-            language={preferredLanguage}
+            language={outputLanguage}
             onCreatePollFromOccasion={(poll) => setDraftPoll(poll)}
           />
           <PollsPanel

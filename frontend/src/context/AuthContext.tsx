@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { useQueryClient } from "@tanstack/react-query";
 import { isSupabaseConfigured, supabase, supabaseConfigError } from "../lib/supabase";
+import { clearClientTranslationCache } from "../components/MessageTranslateButton";
 import { registerUsername } from "../lib/api";
+import { useTtsPlayerStore } from "../store/ttsPlayerStore";
 
 type SignUpResult = {
   needsEmailConfirmation: boolean;
@@ -16,7 +18,12 @@ type AuthContextValue = {
   isConfigured: boolean;
   configError: string | null;
   signIn: (identifier: string, password: string) => Promise<void>;
-  signUp: (password: string, fullName: string, username: string) => Promise<SignUpResult>;
+  signUp: (
+    password: string,
+    fullName: string,
+    username: string,
+    preferredLanguage?: string,
+  ) => Promise<SignUpResult>;
   requestPasswordReset: (email: string) => Promise<void>;
   updatePassword: (newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -47,6 +54,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession((prev) => {
         if (prev?.user?.id && nextSession?.user?.id && prev.user.id !== nextSession.user.id) {
           queryClient.clear();
+          clearClientTranslationCache();
+          useTtsPlayerStore.getState().stop();
           try {
             sessionStorage.removeItem("myfamily_preloaded_user");
             localStorage.removeItem("myfamily.activeFamilyId");
@@ -88,11 +97,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     password: string,
     fullName: string,
     username: string,
+    preferredLanguage = "en-IN",
   ): Promise<SignUpResult> {
     if (!supabase) {
       throw new Error("Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.");
     }
-    await registerUsername(username.trim().toLowerCase(), fullName.trim(), password);
+    await registerUsername(
+      username.trim().toLowerCase(),
+      fullName.trim(),
+      password,
+      preferredLanguage,
+    );
     try {
       await signIn(username, password);
     } catch {
@@ -123,6 +138,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     queryClient.clear();
+    clearClientTranslationCache();
+    useTtsPlayerStore.getState().stop();
     try {
       sessionStorage.removeItem("myfamily_preloaded_user");
       sessionStorage.removeItem("myfamily_dismissed_home_brief");

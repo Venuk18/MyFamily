@@ -11,9 +11,10 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
-import { askFamilyAssistant, getProactiveHomeBrief, listFamilies } from "../lib/api";
+import { useLocation, useNavigate } from "react-router-dom";
+import { askFamilyAssistant, getMyProfile, getProactiveHomeBrief, listFamilies } from "../lib/api";
 import { useUiStore } from "../uiStore";
+import { MessageListenButton } from "./MessageListenButton";
 import { VoiceMicRecorder } from "./VoiceMicRecorder";
 
 const STORAGE_KEY = "myfamily_floating_companion_pos";
@@ -47,11 +48,14 @@ function getInitialPos(): Pos | null {
 
 export function FloatingCompanion() {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const prefersReduced = useReducedMotion();
   const activeFamilyId = useUiStore((s) => s.activeFamilyId);
 
   const familiesQuery = useQuery({ queryKey: ["families"], queryFn: listFamilies });
+  const profileQuery = useQuery({ queryKey: ["my-profile"], queryFn: getMyProfile });
+  const preferredLanguage = profileQuery.data?.preferred_language ?? "en-IN";
   const families = familiesQuery.data ?? [];
   const selectedFamily = families.find((f) => f.id === activeFamilyId) ?? families[0] ?? null;
 
@@ -119,7 +123,8 @@ export function FloatingCompanion() {
   }, [open]);
 
   const askMutation = useMutation({
-    mutationFn: (question: string) => askFamilyAssistant(selectedFamily!.id, question),
+    mutationFn: (question: string) =>
+      askFamilyAssistant(selectedFamily!.id, question, { outputLanguage: preferredLanguage }),
     onSuccess: (res) => {
       setQuickInput("");
       setLastReply(res.reply);
@@ -182,6 +187,12 @@ export function FloatingCompanion() {
     e.preventDefault();
     if (!selectedFamily || !quickInput.trim() || askMutation.isPending) return;
     askMutation.mutate(quickInput.trim());
+  }
+
+  // Hide floating shortcut button while already inside the full AI Assistant page
+  // so it never overlaps the composer microphone or Send button on mobile viewports.
+  if (location.pathname.startsWith("/assistant") || location.pathname.startsWith("/demo/assistant")) {
+    return null;
   }
 
   return (
@@ -336,7 +347,14 @@ export function FloatingCompanion() {
 
           {lastReply && (
             <div className="proposal-card" style={{ marginTop: 10, fontSize: 12.5 }}>
-              {lastReply}
+              <p style={{ margin: "0 0 6px" }}>{lastReply}</p>
+              <MessageListenButton
+                messageId={`float-reply-${preferredLanguage}`}
+                text={lastReply}
+                languageCode={preferredLanguage}
+                useArbitraryText
+                label="Listen"
+              />
             </div>
           )}
 
@@ -351,6 +369,7 @@ export function FloatingCompanion() {
               />
               <VoiceMicRecorder
                 disabled={askMutation.isPending}
+                preferredLanguage={preferredLanguage}
                 onTranscribed={(text) => setQuickInput((prev) => (prev ? `${prev} ${text}` : text))}
               />
               <button

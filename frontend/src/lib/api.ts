@@ -22,17 +22,17 @@ export function checkDemoAccess(): Promise<{ demo_access: boolean; user_id: stri
 }
 
 export const SUPPORTED_LANGUAGES = [
-  { code: "en-IN", label: "English" },
-  { code: "te-IN", label: "Telugu (తెలుగు)" },
-  { code: "hi-IN", label: "Hindi (हिन्दी)" },
-  { code: "ta-IN", label: "Tamil (தமிழ்)" },
-  { code: "kn-IN", label: "Kannada (ಕನ್ನಡ)" },
-  { code: "ml-IN", label: "Malayalam (മലയാളം)" },
-  { code: "bn-IN", label: "Bengali (বাংলা)" },
-  { code: "mr-IN", label: "Marathi (मराठी)" },
-  { code: "gu-IN", label: "Gujarati (ગુજરાતી)" },
-  { code: "pa-IN", label: "Punjabi (ਪੰਜਾਬੀ)" },
-  { code: "od-IN", label: "Odia (ଓଡ଼ିଆ)" },
+  { code: "en-IN", label: "English", nativeLabel: "English", englishName: "English" },
+  { code: "te-IN", label: "Telugu (తెలుగు)", nativeLabel: "తెలుగు", englishName: "Telugu" },
+  { code: "hi-IN", label: "Hindi (हिन्दी)", nativeLabel: "हिन्दी", englishName: "Hindi" },
+  { code: "ta-IN", label: "Tamil (தமிழ்)", nativeLabel: "தமிழ்", englishName: "Tamil" },
+  { code: "kn-IN", label: "Kannada (ಕನ್ನಡ)", nativeLabel: "ಕನ್ನಡ", englishName: "Kannada" },
+  { code: "ml-IN", label: "Malayalam (മലയാളം)", nativeLabel: "മലയാളം", englishName: "Malayalam" },
+  { code: "bn-IN", label: "Bengali (বাংলা)", nativeLabel: "বাংলা", englishName: "Bengali" },
+  { code: "mr-IN", label: "Marathi (मराठी)", nativeLabel: "मराठी", englishName: "Marathi" },
+  { code: "gu-IN", label: "Gujarati (ગુજરાતી)", nativeLabel: "ગુજરાતી", englishName: "Gujarati" },
+  { code: "pa-IN", label: "Punjabi (ਪੰਜਾਬੀ)", nativeLabel: "ਪੰਜਾਬੀ", englishName: "Punjabi" },
+  { code: "od-IN", label: "Odia (ଓଡ଼ିଆ)", nativeLabel: "ଓଡ଼ିଆ", englishName: "Odia" },
 ] as const;
 
 export type Family = {
@@ -139,10 +139,20 @@ export function checkUsernameAvailable(username: string): Promise<{ username: st
   );
 }
 
-export function registerUsername(username: string, fullName: string, password: string): Promise<{ username: string }> {
+export function registerUsername(
+  username: string,
+  fullName: string,
+  password: string,
+  preferredLanguage = "en-IN",
+): Promise<{ username: string; preferred_language?: string }> {
   return apiFetch("/api/auth/register-username", {
     method: "POST",
-    body: JSON.stringify({ username, full_name: fullName, password }),
+    body: JSON.stringify({
+      username,
+      full_name: fullName,
+      password,
+      preferred_language: preferredLanguage,
+    }),
   }, false);
 }
 
@@ -391,6 +401,7 @@ export function authorizedCatchUpSummary(
   daysAway = 3,
   period: CatchUpPeriod = "since_last_visit",
   timezone?: string,
+  outputLanguage = "en-IN",
 ) {
   return apiFetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}/catchup/summary`, {
     method: "POST",
@@ -399,6 +410,7 @@ export function authorizedCatchUpSummary(
       days_away: daysAway,
       period,
       timezone: timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+      output_language: outputLanguage,
     }),
   });
 }
@@ -558,10 +570,14 @@ export function closeFamilyPoll(pollId: string): Promise<FamilyPollRecord> {
   });
 }
 
-export function authorizedCatchUpAsk(conversationId: string, question: string) {
+export function authorizedCatchUpAsk(
+  conversationId: string,
+  question: string,
+  outputLanguage = "en-IN",
+) {
   return apiFetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}/catchup/ask`, {
     method: "POST",
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, output_language: outputLanguage }),
   });
 }
 
@@ -579,6 +595,7 @@ export type TranscribeVoiceResult = {
 export async function transcribeVoice(
   audioBlob: Blob,
   durationSec?: number,
+  languageCode?: string,
 ): Promise<TranscribeVoiceResult> {
   const token = await getAccessToken();
   if (!token) {
@@ -599,6 +616,9 @@ export async function transcribeVoice(
   formData.append("file", audioBlob, `recording.${ext}`);
   if (typeof durationSec === "number" && durationSec > 0) {
     formData.append("duration_sec", String(Math.round(durationSec)));
+  }
+  if (languageCode && languageCode.trim()) {
+    formData.append("language_code", languageCode.trim());
   }
 
   const response = await fetch(`${API_BASE_URL}/api/voice/transcribe`, {
@@ -624,14 +644,41 @@ export async function transcribeVoice(
 }
 
 
+function decodeUrlSafeBase64Utf8(b64: string | null): string | null {
+  if (!b64) return null;
+  try {
+    const padded = b64.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64.length % 4)) % 4);
+    const bin = atob(padded);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 export async function synthesizeMessageAudio(
   messageId: string,
   text: string,
   languageCode?: string,
-): Promise<{ blob: Blob; detectedLanguage: string | null }> {
+  targetLanguage?: string,
+): Promise<{
+  blob: Blob;
+  detectedLanguage: string | null;
+  audioMode: string | null;
+  translatedText: string | null;
+}> {
   const token = await getAccessToken();
   if (!token) {
     throw new Error("You must be signed in to listen to messages.");
+  }
+
+  const payload: Record<string, string | undefined> = {
+    message_id: messageId,
+    text,
+    language_code: languageCode ?? "auto",
+  };
+  if (targetLanguage && targetLanguage.trim()) {
+    payload.target_language = targetLanguage.trim();
   }
 
   const response = await fetch(`${API_BASE_URL}/api/voice/synthesize`, {
@@ -640,11 +687,7 @@ export async function synthesizeMessageAudio(
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({
-      message_id: messageId,
-      text,
-      language_code: languageCode ?? "auto",
-    }),
+    body: JSON.stringify(payload),
   });
 
   if (!response.ok) {
@@ -659,8 +702,10 @@ export async function synthesizeMessageAudio(
   }
 
   const blob = await response.blob();
-  const detectedLanguage = response.headers.get("X-Detected-Language");
-  return { blob, detectedLanguage };
+  const detectedLanguage = response.headers.get("X-Synthesized-Language") ?? response.headers.get("X-Detected-Language");
+  const audioMode = response.headers.get("X-Audio-Mode");
+  const translatedText = decodeUrlSafeBase64Utf8(response.headers.get("X-Translated-Text-B64"));
+  return { blob, detectedLanguage, audioMode, translatedText };
 }
 
 
@@ -670,8 +715,81 @@ export type TranslateMessageResult = {
   original_language: string;
   translated_text: string;
   target_language: string;
+  skipped_same_language?: boolean;
   status: string;
 };
+
+export type LanguageCapability = {
+  code: string;
+  label: string;
+  native_label: string;
+  detection_supported?: boolean;
+  translation_supported: boolean;
+  translation_model?: string;
+  stt_supported: boolean;
+  tts_supported: boolean;
+  ai_companion_supported?: boolean;
+  catchup_supported?: boolean;
+  note?: string | null;
+};
+
+export function getLanguageCapabilities(): Promise<{ languages: LanguageCapability[] }> {
+  return apiFetch<{ languages: LanguageCapability[] }>("/api/voice/languages", {}, false);
+}
+
+export async function synthesizeArbitraryTextAudio(
+  text: string,
+  languageCode?: string,
+  contextKey = "summary",
+): Promise<{ blob: Blob; detectedLanguage: string | null }> {
+  const token = await getAccessToken();
+  if (!token) {
+    throw new Error("You must be signed in to play audio.");
+  }
+
+  const response = await fetch(`${API_BASE_URL}/api/voice/synthesize-text`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      text,
+      language_code: languageCode ?? "auto",
+      context_key: contextKey,
+    }),
+  });
+
+  if (!response.ok) {
+    let detail = `Audio generation failed (${response.status})`;
+    try {
+      const errBody = (await response.json()) as { detail?: string };
+      if (errBody?.detail) detail = errBody.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+
+  const blob = await response.blob();
+  const detectedLanguage = response.headers.get("X-Detected-Language");
+  return { blob, detectedLanguage };
+}
+
+export function reportTranslationFeedback(
+  messageId: string,
+  targetLanguage: string,
+  reason = "inaccurate",
+): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/api/voice/translate-feedback", {
+    method: "POST",
+    body: JSON.stringify({
+      message_id: messageId,
+      target_language: targetLanguage,
+      reason,
+    }),
+  });
+}
 
 export function translateMessage(
   messageId: string,
@@ -748,7 +866,12 @@ export type AssistantChatResult = {
 export function askFamilyAssistant(
   familyId: string | null | undefined,
   question: string,
-  options?: { history?: AssistantHistoryTurn[]; timezone?: string; proposalId?: string | null },
+  options?: {
+    history?: AssistantHistoryTurn[];
+    timezone?: string;
+    proposalId?: string | null;
+    outputLanguage?: string | null;
+  },
 ): Promise<AssistantChatResult> {
   return apiFetch<AssistantChatResult>("/api/v1/assistant/chat", {
     method: "POST",
@@ -758,6 +881,7 @@ export function askFamilyAssistant(
       history: options?.history ?? [],
       timezone: options?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       proposal_id: options?.proposalId ?? null,
+      output_language: options?.outputLanguage ?? null,
     }),
   });
 }
@@ -1368,10 +1492,10 @@ export function submitGameAnswer(
   payload:
     | number
     | {
-        selected_option_index?: number | null;
-        response_text?: string | null;
-        target_user_id?: string | null;
-      },
+      selected_option_index?: number | null;
+      response_text?: string | null;
+      target_user_id?: string | null;
+    },
 ): Promise<GameSessionDetail> {
   const body =
     typeof payload === "number"

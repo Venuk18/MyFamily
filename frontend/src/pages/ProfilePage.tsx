@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2, LogOut, Save } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { getMyProfile, SUPPORTED_LANGUAGES, updateMyProfile } from "../lib/api";
+import { getLanguageCapabilities, getMyProfile, SUPPORTED_LANGUAGES, updateMyProfile } from "../lib/api";
 
 export function ProfilePage() {
   const { signOut } = useAuth();
@@ -14,6 +14,12 @@ export function ProfilePage() {
   const profileQuery = useQuery({
     queryKey: ["my-profile"],
     queryFn: getMyProfile,
+  });
+
+  const capabilitiesQuery = useQuery({
+    queryKey: ["voice-languages"],
+    queryFn: getLanguageCapabilities,
+    staleTime: 1000 * 60 * 30,
   });
 
   const [username, setUsername] = useState("");
@@ -41,9 +47,10 @@ export function ProfilePage() {
         preferred_language: preferredLanguage,
       }),
     onSuccess: async () => {
-      setFeedback({ type: "success", text: "Profile updated." });
+      setFeedback({ type: "success", text: "Profile updated. Translations and voice will use your saved language." });
       await queryClient.invalidateQueries({ queryKey: ["my-profile"] });
       await queryClient.invalidateQueries({ queryKey: ["family-members"] });
+      await queryClient.invalidateQueries({ queryKey: ["real-conversations"] });
     },
     onError: (err) => {
       setFeedback({
@@ -157,12 +164,13 @@ export function ProfilePage() {
             </label>
 
             <label className="field">
-              <span>Preferred language for message translation</span>
+              <span>Preferred language for translations, Catch-Up AI &amp; voice</span>
               <select
                 aria-label="Preferred language"
                 value={preferredLanguage}
                 onChange={(e) => setPreferredLanguage(e.target.value)}
                 disabled={updateMutation.isPending}
+                style={{ minHeight: 46, fontSize: 15 }}
               >
                 {SUPPORTED_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
@@ -170,6 +178,24 @@ export function ProfilePage() {
                   </option>
                 ))}
               </select>
+              {(() => {
+                const cap = capabilitiesQuery.data?.languages.find((l) => l.code === preferredLanguage);
+                if (!cap) return null;
+                return (
+                  <div className="lang-cap-row" aria-live="polite">
+                    <span className={`lang-cap-pill ${cap.translation_supported ? "is-ok" : "is-warn"}`}>
+                      Translate {cap.translation_supported ? "✓" : "Unavailable"}
+                    </span>
+                    <span className={`lang-cap-pill ${cap.stt_supported ? "is-ok" : "is-warn"}`}>
+                      Voice In {cap.stt_supported ? "✓" : "Unavailable"}
+                    </span>
+                    <span className={`lang-cap-pill ${cap.tts_supported ? "is-ok" : "is-warn"}`}>
+                      Speak {cap.tts_supported ? "✓" : "Unavailable"}
+                    </span>
+                    {cap.note && <span className="muted-copy" style={{ fontSize: 12 }}>{cap.note}</span>}
+                  </div>
+                );
+              })()}
             </label>
 
             {profileQuery.data.created_at && (

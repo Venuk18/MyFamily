@@ -302,23 +302,234 @@ async def call_sarvam_stt(
 
 import base64
 
-SUPPORTED_TTS_LANGUAGES: dict[str, str] = {
-    "te-IN": "Telugu",
-    "en-IN": "English",
-    "hi-IN": "Hindi",
-    "ta-IN": "Tamil",
-    "kn-IN": "Kannada",
-    "ml-IN": "Malayalam",
-    "bn-IN": "Bengali",
-    "mr-IN": "Marathi",
-    "gu-IN": "Gujarati",
-    "pa-IN": "Punjabi",
-    "or-IN": "Odia",
+# ---------------------------------------------------------------------------
+# Single Source-of-Truth Language Capability Registry
+# Verified against official docs.sarvam.ai AND live API probes (2026-12-29):
+# - All 11 core languages return HTTP 200 on both mayura:v1 / sarvam-translate:v1
+#   and bulbul:v4-flash TTS using BCP-47 codes (`od-IN`, NOT `or-IN`).
+# - `ur-IN` and `as-IN` return HTTP 200 on `sarvam-translate:v1`, while
+#   `bulbul:v4-flash` TTS and `mayura:v1` do NOT support them (HTTP 400).
+# ---------------------------------------------------------------------------
+LANGUAGE_CAPABILITY_REGISTRY: list[dict[str, Any]] = [
+    {
+        "code": "en-IN",
+        "label": "English",
+        "native_label": "English",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "te-IN",
+        "label": "Telugu",
+        "native_label": "తెలుగు",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "hi-IN",
+        "label": "Hindi",
+        "native_label": "हिन्दी",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "ta-IN",
+        "label": "Tamil",
+        "native_label": "தமிழ்",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "kn-IN",
+        "label": "Kannada",
+        "native_label": "ಕನ್ನಡ",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "ml-IN",
+        "label": "Malayalam",
+        "native_label": "മലയാളം",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "bn-IN",
+        "label": "Bengali",
+        "native_label": "বাংলা",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "mr-IN",
+        "label": "Marathi",
+        "native_label": "मराठी",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "gu-IN",
+        "label": "Gujarati",
+        "native_label": "ગુજરાતી",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "pa-IN",
+        "label": "Punjabi",
+        "native_label": "ਪੰਜਾਬੀ",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "od-IN",
+        "label": "Odia",
+        "native_label": "ଓଡ଼ିଆ",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": True,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": None,
+    },
+    {
+        "code": "as-IN",
+        "label": "Assamese",
+        "native_label": "অসমীয়া",
+        "detection_supported": False,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": False,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": "Text translation & voice input are supported via Sarvam; spoken playback (TTS) is not yet available for Assamese. Bengali or English audio can be used instead.",
+    },
+    {
+        "code": "ur-IN",
+        "label": "Urdu",
+        "native_label": "اردو",
+        "detection_supported": True,
+        "translation_supported": True,
+        "translation_model": "sarvam-translate:v1",
+        "stt_supported": True,
+        "tts_supported": False,
+        "ai_companion_supported": True,
+        "catchup_supported": True,
+        "note": "Text translation & voice input are supported via Sarvam Translate; spoken playback (TTS) is not yet available on Bulbul. Hindi or English audio can be used instead.",
+    },
+]
+
+LANGUAGE_LABELS_NATIVE: dict[str, str] = {
+    entry["code"]: (
+        entry["label"]
+        if entry["code"] == "en-IN"
+        else f"{entry['label']} ({entry['native_label']})"
+    )
+    for entry in LANGUAGE_CAPABILITY_REGISTRY
 }
 
+SUPPORTED_TTS_LANGUAGES: dict[str, str] = {
+    entry["code"]: entry["label"]
+    for entry in LANGUAGE_CAPABILITY_REGISTRY
+    if entry["tts_supported"]
+}
 
-def detect_tts_language(text: str) -> str:
-    """Detect BCP-47 language code from Unicode script ranges without translating."""
+SUPPORTED_TRANSLATION_LANGUAGES: dict[str, str] = {
+    entry["code"]: entry["label"]
+    for entry in LANGUAGE_CAPABILITY_REGISTRY
+    if entry["translation_supported"]
+}
+
+CORE_MAYURA_LANGUAGES: set[str] = {
+    "en-IN", "te-IN", "hi-IN", "ta-IN", "kn-IN", "ml-IN",
+    "bn-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN",
+}
+
+_URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
+_CODE_MIX_HINT_RE = re.compile(
+    r"\b(ki|lo|undi|vasta|cheppu|emiti|kya|hai|hain|nahi|karo|baje|kal|aaj|raha|rahe|bhai|didi|amma|nanna|amma|garu|anna|akka)\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_language_code(code: str) -> str:
+    """Normalize legacy or alias BCP-47 codes to Sarvam's canonical codes (`od-IN`)."""
+    cleaned = (code or "").strip()
+    if cleaned.lower() in {"or-in", "or"}:
+        return "od-IN"
+    if cleaned.lower() == "en":
+        return "en-IN"
+    if cleaned.lower() == "te":
+        return "te-IN"
+    if cleaned.lower() == "hi":
+        return "hi-IN"
+    return cleaned
+
+
+def _script_counts(text: str) -> dict[str, int]:
     counts: dict[str, int] = {}
     for ch in text:
         code = ord(ch)
@@ -339,13 +550,74 @@ def detect_tts_language(text: str) -> str:
         elif 0x0A00 <= code <= 0x0A7F:
             counts["pa-IN"] = counts.get("pa-IN", 0) + 1
         elif 0x0B00 <= code <= 0x0B7F:
-            counts["or-IN"] = counts.get("or-IN", 0) + 1
+            counts["od-IN"] = counts.get("od-IN", 0) + 1
+        elif 0x0600 <= code <= 0x06FF:
+            counts["ur-IN"] = counts.get("ur-IN", 0) + 1
         elif (65 <= code <= 90) or (97 <= code <= 122):
             counts["en-IN"] = counts.get("en-IN", 0) + 1
+    return counts
 
+
+def is_mixed_language(text: str) -> bool:
+    """Detect messages mixing scripts (e.g. Telugu+English) or Romanized Indic phrasing."""
+    stripped = _URL_RE.sub("", text or "")
+    counts = _script_counts(stripped)
+    total = sum(counts.values())
+    if total == 0:
+        return False
+    significant = [lang for lang, c in counts.items() if c >= 2 and c / total >= 0.12]
+    if len(significant) >= 2:
+        return True
+    if "en-IN" in counts and len(counts) == 1 and _CODE_MIX_HINT_RE.search(stripped):
+        return True
+    return False
+
+
+def detect_tts_language(text: str) -> str:
+    """Detect canonical BCP-47 language code from Unicode script ranges without translating."""
+    stripped = _URL_RE.sub("", text or "")
+    counts = _script_counts(stripped)
     if not counts:
         return "en-IN"
     return max(counts.items(), key=lambda item: item[1])[0]
+
+
+def is_likely_same_language(text: str, target_language: str) -> bool:
+    """Return True only when text clearly uses a single script matching target (not mixed!)."""
+    norm_target = normalize_language_code(target_language)
+    if is_mixed_language(text):
+        return False
+    stripped = _URL_RE.sub("", text or "")
+    counts = _script_counts(stripped)
+    if not counts:
+        return True
+    detected = max(counts.items(), key=lambda item: item[1])[0]
+    # Marathi shares Devanagari with Hindi — never blindly skip hi-IN <-> mr-IN
+    if {detected, norm_target} == {"hi-IN", "mr-IN"}:
+        return False
+    # Assamese shares Bengali script — never blindly skip bn-IN <-> as-IN
+    if {detected, norm_target} == {"bn-IN", "as-IN"}:
+        return False
+    return detected == norm_target
+
+
+def _mask_urls(text: str) -> tuple[str, dict[str, str]]:
+    """Replace URLs with stable placeholders so links are preserved 100% verbatim."""
+    mapping: dict[str, str] = {}
+
+    def _repl(match: re.Match[str]) -> str:
+        token = f"__URL{len(mapping)}__"
+        mapping[token] = match.group(0)
+        return token
+
+    return _URL_RE.sub(_repl, text), mapping
+
+
+def _unmask_urls(text: str, mapping: dict[str, str]) -> str:
+    restored = text
+    for token, url in mapping.items():
+        restored = restored.replace(token, url)
+    return restored
 
 
 async def call_sarvam_tts(
@@ -356,13 +628,15 @@ async def call_sarvam_tts(
 ) -> bytes:
     """
     Synthesize speech via Sarvam AI Text-to-Speech API and return decoded WAV bytes.
+    Normalizes legacy `or-IN` -> `od-IN`. Retries once on transient transport/5xx errors.
     Never logs message text or API keys.
     """
     settings = get_settings()
     if not settings.sarvam_api_key:
         raise SarvamConfigError("SARVAM_API_KEY is not configured on the backend.")
 
-    if language_code not in SUPPORTED_TTS_LANGUAGES:
+    norm_lang = normalize_language_code(language_code)
+    if norm_lang not in SUPPORTED_TTS_LANGUAGES:
         raise ValueError(f"Unsupported TTS language code: {language_code}")
 
     chosen_speaker = speaker or settings.sarvam_tts_speaker
@@ -372,23 +646,38 @@ async def call_sarvam_tts(
     }
     payload = {
         "text": text,
-        "target_language_code": language_code,
+        "target_language_code": norm_lang,
         "model": settings.sarvam_tts_model,
         "speaker": chosen_speaker,
         "output_audio_codec": "wav",
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(settings.sarvam_tts_url, headers=headers, json=payload)
-    except httpx.TimeoutException as exc:
-        logger.warning("Sarvam TTS timeout: model=%s", settings.sarvam_tts_model)
-        raise SarvamTimeoutError("Sarvam TTS timed out while generating audio. Please try again.") from exc
-    except httpx.RequestError as exc:
-        logger.error("Sarvam TTS transport error: model=%s err=%s", settings.sarvam_tts_model, type(exc).__name__)
-        raise SarvamAPIError(f"Could not reach Sarvam TTS: {exc}") from exc
+    response: httpx.Response | None = None
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(settings.sarvam_tts_url, headers=headers, json=payload)
+            if response.status_code in (502, 503, 504) and attempt == 0:
+                continue
+            break
+        except httpx.TimeoutException as exc:
+            last_exc = exc
+            if attempt == 0:
+                continue
+            logger.warning("Sarvam TTS timeout: model=%s", settings.sarvam_tts_model)
+            raise SarvamTimeoutError("Sarvam TTS timed out while generating audio. Please try again.") from exc
+        except httpx.RequestError as exc:
+            last_exc = exc
+            if attempt == 0:
+                continue
+            logger.error("Sarvam TTS transport error: model=%s err=%s", settings.sarvam_tts_model, type(exc).__name__)
+            raise SarvamAPIError(f"Could not reach Sarvam TTS: {exc}") from exc
 
-    logger.info("Sarvam TTS HTTP response: status=%d model=%s lang=%s", response.status_code, settings.sarvam_tts_model, language_code)
+    if response is None:
+        raise SarvamAPIError(f"Could not reach Sarvam TTS: {last_exc}")
+
+    logger.info("Sarvam TTS HTTP response: status=%d model=%s lang=%s", response.status_code, settings.sarvam_tts_model, norm_lang)
 
     if response.status_code == 429:
         raise SarvamRateLimitError("Sarvam TTS rate limit reached. Please wait a moment and retry.")
@@ -420,26 +709,8 @@ async def call_sarvam_tts(
     return audio_bytes
 
 
-SUPPORTED_TRANSLATION_LANGUAGES: dict[str, str] = {
-    "en-IN": "English",
-    "te-IN": "Telugu",
-    "hi-IN": "Hindi",
-    "ta-IN": "Tamil",
-    "kn-IN": "Kannada",
-    "ml-IN": "Malayalam",
-    "bn-IN": "Bengali",
-    "mr-IN": "Marathi",
-    "gu-IN": "Gujarati",
-    "pa-IN": "Punjabi",
-    "od-IN": "Odia",
-}
-
-
 def normalize_translation_language(code: str) -> str:
-    cleaned = code.strip()
-    if cleaned == "or-IN":
-        return "od-IN"
-    return cleaned
+    return normalize_language_code(code)
 
 
 async def call_sarvam_translate(
@@ -450,6 +721,9 @@ async def call_sarvam_translate(
 ) -> tuple[str, str]:
     """
     Translate text via Sarvam AI Translate API and return (translated_text, source_language_code).
+    Routes Indian<->Indian, mixed-language/URL messages, Urdu, and Assamese through
+    `sarvam-translate:v1` (which handles code-mix and all 22 scheduled Indian languages
+    far more accurately than Mayura), while preserving URLs verbatim with placeholders.
     Never logs private message text or API keys.
     """
     settings = get_settings()
@@ -460,33 +734,74 @@ async def call_sarvam_translate(
     if normalized_target not in SUPPORTED_TRANSLATION_LANGUAGES:
         raise ValueError(f"Unsupported translation target language: {target_language}")
 
+    detected_src = (
+        normalize_language_code(source_language)
+        if source_language and source_language != "auto"
+        else detect_tts_language(text)
+    )
+    mixed = is_mixed_language(text)
+    has_urls = bool(_URL_RE.search(text))
+    requires_st_v1 = (
+        normalized_target not in CORE_MAYURA_LANGUAGES
+        or detected_src not in CORE_MAYURA_LANGUAGES
+        or (detected_src != "en-IN" and normalized_target != "en-IN")
+        or mixed
+        or has_urls
+    )
+    chosen_model = "sarvam-translate:v1" if requires_st_v1 else settings.sarvam_translate_model
+    effective_source = (
+        detected_src
+        if chosen_model.startswith("sarvam-translate") and (not source_language or source_language == "auto")
+        else (source_language or "auto")
+    )
+    if chosen_model.startswith("sarvam-translate") and effective_source == "auto":
+        effective_source = detected_src
+
+    masked_text, url_map = _mask_urls(text)
+
     headers = {
         "api-subscription-key": settings.sarvam_api_key,
         "Content-Type": "application/json",
     }
-    mode = "formal" if settings.sarvam_translate_model.startswith("sarvam-translate") else "modern-colloquial"
+    mode = "formal" if chosen_model.startswith("sarvam-translate") else "modern-colloquial"
     payload = {
-        "input": text,
-        "source_language_code": source_language,
+        "input": masked_text,
+        "source_language_code": effective_source,
         "target_language_code": normalized_target,
-        "model": settings.sarvam_translate_model,
+        "model": chosen_model,
         "mode": mode,
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(settings.sarvam_translate_url, headers=headers, json=payload)
-    except httpx.TimeoutException as exc:
-        logger.warning("Sarvam Translate timeout: model=%s", settings.sarvam_translate_model)
-        raise SarvamTimeoutError("Sarvam Translate timed out. Please try again.") from exc
-    except httpx.RequestError as exc:
-        logger.error("Sarvam Translate transport error: model=%s err=%s", settings.sarvam_translate_model, type(exc).__name__)
-        raise SarvamAPIError(f"Could not reach Sarvam Translate: {exc}") from exc
+    response: httpx.Response | None = None
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(settings.sarvam_translate_url, headers=headers, json=payload)
+            if response.status_code in (502, 503, 504) and attempt == 0:
+                continue
+            break
+        except httpx.TimeoutException as exc:
+            last_exc = exc
+            if attempt == 0:
+                continue
+            logger.warning("Sarvam Translate timeout: model=%s", chosen_model)
+            raise SarvamTimeoutError("Sarvam Translate timed out. Please try again.") from exc
+        except httpx.RequestError as exc:
+            last_exc = exc
+            if attempt == 0:
+                continue
+            logger.error("Sarvam Translate transport error: model=%s err=%s", chosen_model, type(exc).__name__)
+            raise SarvamAPIError(f"Could not reach Sarvam Translate: {exc}") from exc
+
+    if response is None:
+        raise SarvamAPIError(f"Could not reach Sarvam Translate: {last_exc}")
 
     logger.info(
-        "Sarvam Translate HTTP response: status=%d model=%s target=%s",
+        "Sarvam Translate HTTP response: status=%d model=%s src=%s target=%s",
         response.status_code,
-        settings.sarvam_translate_model,
+        chosen_model,
+        effective_source,
         normalized_target,
     )
 
@@ -506,7 +821,7 @@ async def call_sarvam_translate(
     try:
         data = response.json()
         translated = data.get("translated_text")
-        detected_source = data.get("source_language_code") or source_language
+        out_source = data.get("source_language_code") or detected_src or effective_source
     except (ValueError, AttributeError) as exc:
         logger.warning("Sarvam Translate parse failure: category=invalid_json")
         raise SarvamMalformedResponseError("Sarvam Translate returned an unexpected response format.") from exc
@@ -515,4 +830,4 @@ async def call_sarvam_translate(
         logger.warning("Sarvam Translate parse failure: category=empty_translation")
         raise SarvamMalformedResponseError("Sarvam Translate returned an empty translation.")
 
-    return translated.strip(), str(detected_source)
+    return _unmask_urls(translated.strip(), url_map), str(out_source)

@@ -85,12 +85,61 @@ async def check_username_availability(
     return {"username": normalized, "available": not bool(existing.data)}
 
 
+def _read_metadata_preferred_language(supabase: Client, user_id: str) -> str | None:
+    """Read preferred_language from auth.users.user_metadata as seamless fallback when migration 005 is pending."""
+    try:
+        admin_res = supabase.auth.admin.get_user_by_id(user_id)
+        meta = getattr(getattr(admin_res, "user", None), "user_metadata", None) or {}
+        raw = meta.get("preferred_language")
+        if isinstance(raw, str) and raw.strip():
+            norm = normalize_translation_language(raw)
+            if norm in SUPPORTED_TRANSLATION_LANGUAGES:
+                return norm
+    except Exception:
+        pass
+    return None
+
+
+def _write_metadata_preferred_language(supabase: Client, user_id: str, lang_code: str) -> None:
+    """Persist preferred_language inside auth.users.user_metadata without overwriting other metadata."""
+    try:
+        admin_res = supabase.auth.admin.get_user_by_id(user_id)
+        existing_meta = dict(getattr(getattr(admin_res, "user", None), "user_metadata", None) or {})
+        existing_meta["preferred_language"] = lang_code
+        supabase.auth.admin.update_user_by_id(user_id, {"user_metadata": existing_meta})
+    except Exception:
+        pass
+
+
+def get_user_preferred_language(supabase: Client, user_id: str) -> str:
+    """Resolve user's saved preferred_language from profiles column or auth metadata (defaults to en-IN)."""
+    try:
+        res = (
+            supabase.table("profiles")
+            .select("preferred_language")
+            .eq("id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if res.data:
+            raw = res.data[0].get("preferred_language")
+            if isinstance(raw, str) and raw.strip():
+                norm = normalize_translation_language(raw)
+                if norm in SUPPORTED_TRANSLATION_LANGUAGES:
+                    return norm
+    except Exception:
+        pass
+    meta_lang = _read_metadata_preferred_language(supabase, user_id)
+    return meta_lang or "en-IN"
+
+
 @router.get("/me", response_model=ProfileResponse)
 async def get_my_profile(
     current_user: AuthenticatedUser = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_admin),
 ) -> ProfileResponse:
     """Return the authenticated user's profile."""
+    profile_col_missing = False
     try:
         result = (
             supabase.table("profiles")
@@ -101,6 +150,7 @@ async def get_my_profile(
         )
     except APIError as exc:
         if getattr(exc, "code", None) in ("42703", "PGRST204"):
+            profile_col_missing = True
             result = (
                 supabase.table("profiles")
                 .select("id, email, username, full_name, avatar_url, created_at")
@@ -117,7 +167,10 @@ async def get_my_profile(
             detail="Profile not found.",
         )
     row = dict(result.data[0])
-    row.setdefault("preferred_language", "en-IN")
+    if profile_col_missing or not row.get("preferred_language"):
+        row["preferred_language"] = _read_metadata_preferred_language(supabase, current_user.id) or "en-IN"
+    else:
+        row["preferred_language"] = normalize_translation_language(str(row["preferred_language"]))
     row["is_demo_account"] = is_demo_account_eligible(row, current_user.email)
     return ProfileResponse(**row)
 
@@ -332,6 +385,7 @@ async def update_my_profile(
     updates: dict[str, str | None] = {"full_name": payload.full_name.strip()}
     if payload.avatar_url is not None:
         updates["avatar_url"] = payload.avatar_url.strip() or None
+    requested_pref_lang: str | None = None
     if payload.preferred_language is not None:
         norm_lang = normalize_translation_language(payload.preferred_language)
         if norm_lang not in SUPPORTED_TRANSLATION_LANGUAGES:
@@ -339,7 +393,11 @@ async def update_my_profile(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Unsupported preferred language '{payload.preferred_language}'.",
             )
+        requested_pref_lang = norm_lang
         updates["preferred_language"] = norm_lang
+        # Always mirror to auth user_metadata so cross-login & cross-device persistence works
+        # even if migration 005_profile_preferred_language.sql hasn't been executed yet.
+        _write_metadata_preferred_language(supabase, current_user.id, norm_lang)
 
     try:
         if payload.username is not None:
@@ -358,12 +416,24 @@ async def update_my_profile(
                 )
             updates["username"] = normalized
 
-        result = (
-            supabase.table("profiles")
-            .update(updates)
-            .eq("id", current_user.id)
-            .execute()
-        )
+        try:
+            result = (
+                supabase.table("profiles")
+                .update(updates)
+                .eq("id", current_user.id)
+                .execute()
+            )
+        except APIError as col_exc:
+            if getattr(col_exc, "code", None) in ("42703", "PGRST204") and "preferred_language" in updates:
+                fallback_updates = {k: v for k, v in updates.items() if k != "preferred_language"}
+                result = (
+                    supabase.table("profiles")
+                    .update(fallback_updates)
+                    .eq("id", current_user.id)
+                    .execute()
+                )
+            else:
+                raise
     except APIError as exc:
         _raise_for_postgrest_error(exc)
 
@@ -372,4 +442,10 @@ async def update_my_profile(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Profile not found.",
         )
-    return ProfileResponse(**result.data[0])
+    row = dict(result.data[0])
+    if requested_pref_lang is not None:
+        row["preferred_language"] = requested_pref_lang
+    elif not row.get("preferred_language"):
+        row["preferred_language"] = _read_metadata_preferred_language(supabase, current_user.id) or "en-IN"
+    row["is_demo_account"] = is_demo_account_eligible(row, current_user.email)
+    return ProfileResponse(**row)

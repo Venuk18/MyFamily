@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { MessageTranslateControl } from "./MessageTranslateButton";
+import { clearClientTranslationCache, MessageTranslateControl } from "./MessageTranslateButton";
 
 const translateMock = vi.fn();
 
@@ -17,6 +17,7 @@ describe("MessageTranslateControl", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     translateMock.mockReset();
+    clearClientTranslationCache();
   });
 
   it("does not translate automatically, translates on click, preserves original, and allows hiding", async () => {
@@ -62,7 +63,7 @@ describe("MessageTranslateControl", () => {
     await waitFor(() => {
       expect(screen.queryByText("When are you coming home?")).not.toBeInTheDocument();
     });
-    expect(screen.getByRole("button", { name: /Translate message/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Show translation/i })).toBeInTheDocument();
   });
 
   it("shows error and retry button when translation fails, then succeeds on retry", async () => {

@@ -24,6 +24,7 @@ import { MessageTranslateControl } from "../components/MessageTranslateButton";
 import { NewChatPickerModal } from "../components/NewChatPickerModal";
 import { ChatListSkeleton, MessageListSkeleton } from "../components/Skeleton";
 import { VoiceMicRecorder } from "../components/VoiceMicRecorder";
+import { detectClientScriptLanguage, getLanguageShortLabel } from "../lib/i18n";
 import { useAuth } from "../context/AuthContext";
 import {
   createConversation,
@@ -37,8 +38,10 @@ import {
   replyToProactiveConversation,
   sendConversationMessage,
   shareExperienceToGroup,
+  SUPPORTED_LANGUAGES,
   toggleMessageReaction,
 } from "../lib/api";
+import { useTtsPlayerStore } from "../store/ttsPlayerStore";
 import type {
   AssistantConversationSummary,
   ConversationRecord,
@@ -125,6 +128,16 @@ export function RealChatPage() {
   const [hasMoreByConv, setHasMoreByConv] = useState<Record<string, boolean>>({});
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
+  const [convLangOverrides, setConvLangOverrides] = useState<Record<string, string>>({});
+  const [autoTranslate, setAutoTranslate] = useState(false);
+  const [grandparentMode, setGrandparentMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("myfamily.grandparentMode") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const setPlaybackSpeed = useTtsPlayerStore((s) => s.setPlaybackSpeed);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLInputElement | null>(null);
@@ -243,6 +256,8 @@ export function RealChatPage() {
 
   const activeConv: ConversationRecord | null =
     conversations.find((c) => c.id === selectedConvId) ?? conversations[0] ?? null;
+  const activeTargetLanguage =
+    (activeConv && convLangOverrides[activeConv.id]) || preferredLanguage;
 
   useEffect(() => {
     if (initialConvParam && conversations.some((c) => c.id === initialConvParam)) {
@@ -614,7 +629,7 @@ export function RealChatPage() {
       : [];
 
   return (
-    <div className="chat-workspace mf-chat-v2">
+    <div className={`chat-workspace mf-chat-v2 ${grandparentMode ? "mf-gp-mode" : ""}`}>
       <aside className={`chat-sidebar-pane ${mobileShowThread ? "chat-pane-hidden-mobile" : ""}`}>
         <div className="chat-sidebar-head">
           <h2>Messages</h2>
@@ -983,6 +998,56 @@ export function RealChatPage() {
               </Link>
             </header>
 
+            <div className="mf-lang-bar" role="region" aria-label="Language and accessibility controls">
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span style={{ color: "#475569", fontWeight: 600 }}>Language</span>
+                <select
+                  className="mf-lang-select"
+                  aria-label="Conversation translation language"
+                  value={activeTargetLanguage}
+                  onChange={(e) =>
+                    setConvLangOverrides((prev) => ({
+                      ...prev,
+                      [activeConv.id]: e.target.value,
+                    }))
+                  }
+                >
+                  {SUPPORTED_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <button
+                type="button"
+                className={`mf-lang-toggle ${autoTranslate ? "is-active" : ""}`}
+                aria-pressed={autoTranslate}
+                onClick={() => setAutoTranslate((prev) => !prev)}
+              >
+                {autoTranslate ? "Auto-translate: On" : "Auto-translate: Off"}
+              </button>
+
+              <button
+                type="button"
+                className={`mf-lang-toggle ${grandparentMode ? "is-active" : ""}`}
+                aria-pressed={grandparentMode}
+                onClick={() => {
+                  const next = !grandparentMode;
+                  setGrandparentMode(next);
+                  try {
+                    localStorage.setItem("myfamily.grandparentMode", String(next));
+                  } catch {
+                    // ignore
+                  }
+                  setPlaybackSpeed(next ? 0.75 : 1);
+                }}
+              >
+                {grandparentMode ? "Easy Read: On (0.75x)" : "Easy Read"}
+              </button>
+            </div>
+
             <div className="chat-messages-scroll mf-messages-bg">
               {hasMoreByConv[activeConv.id] && (
                 <div className="mf-load-older-wrap">
@@ -1102,15 +1167,40 @@ export function RealChatPage() {
                             {msg.content && <p className="chat-message-text">{msg.content}</p>}
 
                             <div className="mf-bubble-meta">
-                              {msg.content && !isOptimistic && (
-                                <span className="msg-action-group">
-                                  <MessageListenButton messageId={msg.id} text={msg.content} />
-                                  <MessageTranslateControl
-                                    messageId={msg.id}
-                                    targetLanguage={preferredLanguage}
-                                  />
-                                </span>
-                              )}
+                              {msg.content && !isOptimistic && (() => {
+                                const detectedMsgLang = detectClientScriptLanguage(msg.content);
+                                const needsPrefTranslation = detectedMsgLang !== activeTargetLanguage;
+                                const shortTarget = getLanguageShortLabel(activeTargetLanguage);
+                                return (
+                                  <span className="msg-action-group">
+                                    <MessageListenButton
+                                      messageId={msg.id}
+                                      text={msg.content}
+                                      targetLanguage={needsPrefTranslation ? activeTargetLanguage : undefined}
+                                      languageCode={needsPrefTranslation ? undefined : activeTargetLanguage}
+                                      label={grandparentMode ? (needsPrefTranslation ? `Listen (${shortTarget})` : "Listen") : undefined}
+                                      large={grandparentMode}
+                                    />
+                                    {needsPrefTranslation && (
+                                      <MessageListenButton
+                                        messageId={`orig-${msg.id}`}
+                                        text={msg.content}
+                                        languageCode={detectedMsgLang}
+                                        useArbitraryText
+                                        label={grandparentMode ? "Original" : undefined}
+                                        large={grandparentMode}
+                                      />
+                                    )}
+                                    <MessageTranslateControl
+                                      messageId={msg.id}
+                                      targetLanguage={activeTargetLanguage}
+                                      speakingLanguage={activeTargetLanguage}
+                                      autoTranslate={autoTranslate}
+                                      large={grandparentMode}
+                                    />
+                                  </span>
+                                );
+                              })()}
                               <span className="mf-time-status">
                                 {new Date(msg.created_at).toLocaleTimeString([], {
                                   hour: "numeric",
@@ -1316,7 +1406,11 @@ export function RealChatPage() {
                 }}
               />
 
-              <VoiceMicRecorder onTranscribed={handleTranscribed} />
+              <VoiceMicRecorder
+                preferredLanguage={activeTargetLanguage}
+                large={grandparentMode}
+                onTranscribed={handleTranscribed}
+              />
 
               <button
                 type="submit"

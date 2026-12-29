@@ -202,7 +202,9 @@ describe("FamilyAssistantPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /College Friends/i }));
 
     await waitFor(() => {
-      expect(askFamilyAssistantMock).toHaveBeenLastCalledWith("fam-2", "Create a family quiz");
+      expect(askFamilyAssistantMock).toHaveBeenLastCalledWith("fam-2", "Create a family quiz", {
+        outputLanguage: "en-IN",
+      });
     });
     expect(await screen.findByText("Coorg trip next month.")).toBeInTheDocument();
   });

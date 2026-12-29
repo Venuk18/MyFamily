@@ -61,10 +61,12 @@ class AuthorizedCatchUpSummaryRequest(BaseModel):
     days_away: int = Field(default=3, ge=0, le=365)
     period: CatchUpPeriod = "since_last_visit"
     timezone: str | None = Field(default=None, max_length=80)
+    output_language: str | None = Field(default=None, max_length=20)
 
 
 class AuthorizedCatchUpAskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=600)
+    output_language: str | None = Field(default=None, max_length=20)
 
 
 def _require_participant(supabase: Client, conversation_id: str, user_id: str) -> dict:
@@ -801,6 +803,20 @@ async def authorized_catchup_summary(
             model_used="catchup-all-caught-up",
         )
 
+    from app.routes.profiles import get_user_preferred_language
+    from app.services.sarvam import SUPPORTED_TRANSLATION_LANGUAGES, normalize_language_code
+
+    raw_lang = (payload.output_language or "").strip()
+    if raw_lang:
+        effective_lang = normalize_language_code(raw_lang)
+        if effective_lang not in SUPPORTED_TRANSLATION_LANGUAGES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unsupported Catch-Up language '{raw_lang}'.",
+            )
+    else:
+        effective_lang = get_user_preferred_language(supabase, current_user.id)
+
     latest_msg_id = messages[-1].id if messages else ""
     cache_key = (
         id(supabase),
@@ -808,6 +824,7 @@ async def authorized_catchup_summary(
         conversation_id,
         payload.mode,
         payload.period,
+        effective_lang,
         latest_msg_id,
         len(messages),
         unread_count,
@@ -829,6 +846,7 @@ async def authorized_catchup_summary(
                 mode=payload.mode,
                 user_name=current_user.full_name or current_user.email,
                 days_away=payload.days_away,
+                output_language=effective_lang,
                 messages=messages,
             )
         )
@@ -867,7 +885,20 @@ async def authorized_catchup_ask(
     title, messages, _, _, _ = _load_authorized_catchup_context(
         supabase, conversation_id, current_user.id, period="all_recent"
     )
+    from app.routes.profiles import get_user_preferred_language
     from app.schemas_catchup import CatchUpAskRequest
+    from app.services.sarvam import SUPPORTED_TRANSLATION_LANGUAGES, normalize_language_code
+
+    raw_lang = (payload.output_language or "").strip()
+    if raw_lang:
+        effective_lang = normalize_language_code(raw_lang)
+        if effective_lang not in SUPPORTED_TRANSLATION_LANGUAGES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unsupported language '{raw_lang}'.",
+            )
+    else:
+        effective_lang = get_user_preferred_language(supabase, current_user.id)
 
     try:
         return await answer_catchup_question(
@@ -876,6 +907,7 @@ async def authorized_catchup_ask(
                 conversation_title=title,
                 question=payload.question,
                 user_name=current_user.full_name or current_user.email,
+                output_language=effective_lang,
                 messages=messages,
             )
         )

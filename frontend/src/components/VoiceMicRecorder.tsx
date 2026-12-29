@@ -21,12 +21,21 @@ function pickSupportedMimeType(): string | undefined {
 
 type VoiceMicRecorderProps = {
   disabled?: boolean;
+  preferredLanguage?: string;
+  large?: boolean;
   onTranscribed: (text: string, detectedLanguage?: string | null) => void;
   onStatusChange?: (status: "idle" | "recording" | "transcribing") => void;
 };
 
-export function VoiceMicRecorder({ disabled = false, onTranscribed, onStatusChange }: VoiceMicRecorderProps) {
+export function VoiceMicRecorder({
+  disabled = false,
+  preferredLanguage,
+  large = false,
+  onTranscribed,
+  onStatusChange,
+}: VoiceMicRecorderProps) {
   const [status, setStatus] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [completedFlash, setCompletedFlash] = useState(false);
 
   useEffect(() => {
     onStatusChange?.(status);
@@ -86,8 +95,10 @@ export function VoiceMicRecorder({ disabled = false, onTranscribed, onStatusChan
     setStatus("transcribing");
     setError(null);
     try {
-      const result = await transcribeVoice(blob, recordedDuration);
+      const result = await transcribeVoice(blob, recordedDuration, preferredLanguage || "unknown");
       setFailedRecording(null);
+      setCompletedFlash(true);
+      window.setTimeout(() => setCompletedFlash(false), 1800);
       onTranscribed(result.transcribed_text, result.detected_language);
     } catch (err) {
       setFailedRecording({ blob, duration: recordedDuration });
@@ -221,13 +232,13 @@ export function VoiceMicRecorder({ disabled = false, onTranscribed, onStatusChan
       ) : (
         <button
           type="button"
-          className="icon-button voice-mic-btn"
-          aria-label="Speak message"
-          title="Speak message (Speech to Text)"
+          className={`icon-button voice-mic-btn ${large ? "is-large-mic" : ""} ${completedFlash ? "is-done" : ""}`}
+          aria-label={completedFlash ? "Voice transcribed. Speak again" : "Speak message"}
+          title={completedFlash ? "Done — review text before sending" : "Speak message (Speech to Text)"}
           disabled={disabled}
           onClick={handleStartRecording}
         >
-          <Mic size={18} />
+          <Mic size={large ? 22 : 19} strokeWidth={2.2} aria-hidden="true" />
         </button>
       )}
 

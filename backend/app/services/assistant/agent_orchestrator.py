@@ -385,6 +385,16 @@ async def orchestrate_assistant_turn(
             model_used="sarvam-105b-conversations",
         )
 
+    # Resolve user's preferred language (explicit payload -> profile/metadata -> en-IN)
+    from app.routes.profiles import get_user_preferred_language
+    from app.services.sarvam import normalize_language_code
+
+    effective_lang = (
+        normalize_language_code(payload.output_language)
+        if payload.output_language and payload.output_language.strip()
+        else get_user_preferred_language(supabase, current_user.id)
+    )
+
     # 5. Grounded Q&A, Catch-up, Activity Proposal, and Task Proposal
     try:
         ans = await answer_family_question(
@@ -406,6 +416,7 @@ async def orchestrate_assistant_turn(
             messages=ctx.messages,
             history=payload.history,
             timezone_name=payload.timezone,
+            output_language=effective_lang,
         )
     except (SarvamConfigError, SarvamRateLimitError, SarvamTimeoutError, SarvamAPIError) as exc:
         raise _map_sarvam_http_error(exc) from exc
