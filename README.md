@@ -68,20 +68,20 @@ Verified against official `docs.sarvam.ai` documentation **and** live API probes
 
 ## Pre-Created Demo Accounts (For Judges & Testing)
 
-A seeded multi-generational demo ecosystem (**The Sharma Family** + **The College Friends** + **Cousins & Youth Squad**) already exists with realistic conversations (English + Telugu), unread messages, festivals, live polls, activities, tasks, and games:
+A seeded multi-generational demo ecosystem (**The Sharma Family** + **The College Friends** + **Cousins & Youth Squad**) already exists with realistic conversations (English + Telugu), unread messages, festivals, live polls, activities, tasks, and games. Sign in using the full **Email** and **Password** below:
 
-| Persona | Full Name | Username | Email | Password |
-| --- | --- | --- | --- | --- |
-| Father (Owner) | Rajesh Sharma | `rajesh` | `rajesh.dev@myfamily.local` | `MyFam!EiObPGsf2o1LffqW` |
-| Mother (Admin) | Sunita Sharma | `sunita` | `sunita.dev@myfamily.local` | `MyFam!LRpM_1RVQG63MWjS` |
-| Son (Working Prof.) | Arjun Sharma | `arjun` | `arjun.dev@myfamily.local` | `MyFam!DycMogUJNKYuENja` |
-| Daughter | Priya Sharma | `priya` | `priya.dev@myfamily.local` | `MyFam!WrwCRM9sKrIH1Pv3` |
-| Uncle | Amit Sharma | `amit` | `amit.dev@myfamily.local` | `MyFam!SD4ENHFeNt85aCWr` |
-| Cousin (Student) | Ananya Sharma | `ananya` | `ananya.dev@myfamily.local` | `MyFam!TSN-oMPi7VbWjXce` |
-| College Friend | Rahul Verma | `rahul` | `rahul.dev@myfamily.local` | `MyFam!UNV08KFbGkcyH3Ru` |
-| College Friend | Karthik Reddy | `karthik` | `karthik.dev@myfamily.local` | `MyFam!OwLRih-kuyMCi6OB` |
-| College Friend | Neha Kapoor | `neha` | `neha.dev@myfamily.local` | `MyFam!NGYSTL1N8xtAu67w` |
-| College Friend | Sneha Iyer | `sneha` | `sneha.dev@myfamily.local` | `MyFam!25Oe1DTk9m-gppMr` |
+| Persona | Full Name | Email | Password |
+| --- | --- | --- | --- |
+| Father (Owner) | Rajesh Sharma | `rajesh.dev@myfamily.local` | `MyFam!EiObPGsf2o1LffqW` |
+| Mother (Admin) | Sunita Sharma | `sunita.dev@myfamily.local` | `MyFam!LRpM_1RVQG63MWjS` |
+| Son (Working Prof.) | Arjun Sharma | `arjun.dev@myfamily.local` | `MyFam!DycMogUJNKYuENja` |
+| Daughter | Priya Sharma | `priya.dev@myfamily.local` | `MyFam!WrwCRM9sKrIH1Pv3` |
+| Uncle | Amit Sharma | `amit.dev@myfamily.local` | `MyFam!SD4ENHFeNt85aCWr` |
+| Cousin (Student) | Ananya Sharma | `ananya.dev@myfamily.local` | `MyFam!TSN-oMPi7VbWjXce` |
+| College Friend | Rahul Verma | `rahul.dev@myfamily.local` | `MyFam!UNV08KFbGkcyH3Ru` |
+| College Friend | Karthik Reddy | `karthik.dev@myfamily.local` | `MyFam!OwLRih-kuyMCi6OB` |
+| College Friend | Neha Kapoor | `neha.dev@myfamily.local` | `MyFam!NGYSTL1N8xtAu67w` |
+| College Friend | Sneha Iyer | `sneha.dev@myfamily.local` | `MyFam!25Oe1DTk9m-gppMr` |
 
 > **Note:** All 10 pre-created demo accounts are isolated fictional accounts (not connected to any personal accounts) and currently have **Telugu (`te-IN`)** set as their preferred language so judges can immediately experience Telugu translations, Catch-Up AI summaries, and spoken playback. You can switch languages anytime in **Settings**, or create a fresh account in 15 seconds at `/register` with **no email confirmation required**. Please rotate these demo passwords after hackathon judging ends.
 
