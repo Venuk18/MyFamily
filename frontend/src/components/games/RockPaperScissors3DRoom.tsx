@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { Check, RefreshCw, Sparkles, Swords } from "lucide-react";
+import { Check, Hand, RefreshCw, Scissors, Sparkles, Swords } from "lucide-react";
+import { GameScene3D } from "./GameScene3D";
 
 type MoveIndex = 0 | 1 | 2;
 
@@ -21,7 +22,9 @@ type MultiplayerProps = {
   selectedIndex: number | null | undefined;
   disabled: boolean;
   roundPhase: string;
+  revealStartedAt?: string | null;
   roundAnswers: { user_id: string; full_name: string; selected_option_index?: number | null }[];
+  currentUserId?: string;
   onPickMove: (idx: MoveIndex) => void;
 };
 
@@ -35,11 +38,39 @@ export function RockPaperScissors3DRoom(props: MultiplayerProps | SoloProps) {
   const [soloPlayerMove, setSoloPlayerMove] = useState<MoveIndex | null>(null);
   const [soloAiMove, setSoloAiMove] = useState<MoveIndex | null>(null);
   const [soloScore, setSoloScore] = useState({ player: 0, ai: 0, ties: 0 });
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const countdownEnd = useRef(0);
+  const [revealCountdown, setRevealCountdown] = useState(0);
+  const revealPhase = props.mode === "multiplayer" ? props.roundPhase : null;
+  const revealTime = props.mode === "multiplayer" ? props.revealStartedAt : null;
+  useEffect(() => {
+    if (revealPhase !== "reveal" || !revealTime || prefersReduced) {
+      setRevealCountdown(0);
+      return;
+    }
+    const update = () => setRevealCountdown(Math.max(0, Math.ceil((Date.parse(revealTime) + 3000 - Date.now()) / 1000)) || 0);
+    update();
+    const timer = window.setInterval(update, 100);
+    return () => window.clearInterval(timer);
+  }, [revealPhase, revealTime, prefersReduced]);
+  useEffect(() => {
+    if (countdown === null) return;
+    const timer = window.setInterval(() => {
+      const remaining = Math.ceil((countdownEnd.current - Date.now()) / 1000);
+      setCountdown(remaining > 0 ? remaining : null);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [countdown]);
 
   function playSolo(idx: MoveIndex) {
+    if (countdown !== null) return;
     const aiIdx = Math.floor(Math.random() * 3) as MoveIndex;
     setSoloPlayerMove(idx);
     setSoloAiMove(aiIdx);
+    if (!prefersReduced) {
+      countdownEnd.current = Date.now() + 3000;
+      setCountdown(3);
+    }
     const outcome = resolveRpsWinner(idx, aiIdx);
     setSoloScore((prev) => ({
       player: prev.player + (outcome === "a" ? 1 : 0),
@@ -77,6 +108,8 @@ export function RockPaperScissors3DRoom(props: MultiplayerProps | SoloProps) {
           </div>
         </div>
 
+        <GameScene3D kind="hands" leftMove={soloPlayerMove} rightMove={countdown === null ? soloAiMove : null} />
+        {countdown !== null && <p role="status" className="game-countdown">Clash in {countdown}</p>}
         <div className="rps-cards-3d">
           {MOVES.map((m) => {
             const selected = soloPlayerMove === m.index;
@@ -87,11 +120,12 @@ export function RockPaperScissors3DRoom(props: MultiplayerProps | SoloProps) {
                 aria-label={`${m.name} (${m.beats})`}
                 className={`rps-card-3d ${m.colorClass} ${selected ? "rps-card-selected" : ""}`}
                 onClick={() => playSolo(m.index)}
+                disabled={countdown !== null}
                 whileHover={prefersReduced ? undefined : { scale: 1.05, rotateY: -6, rotateX: 5 }}
                 whileTap={prefersReduced ? undefined : { scale: 0.95 }}
                 transition={{ type: "spring", stiffness: 280, damping: 18 }}
               >
-                <span className="rps-emoji-3d" aria-hidden="true">{m.emoji}</span>
+                <span className="game-move-icon" aria-hidden="true">{m.index === 0 ? <span style={{ fontSize: 30 }}>✊</span> : m.index === 1 ? <Hand size={32} /> : <Scissors size={32} />}</span>
                 <strong>{m.name}</strong>
                 <span>{m.beats}</span>
               </motion.button>
@@ -99,7 +133,7 @@ export function RockPaperScissors3DRoom(props: MultiplayerProps | SoloProps) {
           })}
         </div>
 
-        {outcome && soloPlayerMove !== null && soloAiMove !== null && (
+        {countdown === null && outcome && soloPlayerMove !== null && soloAiMove !== null && (
           <motion.div
             key={`${soloPlayerMove}-${soloAiMove}-${soloScore.player}-${soloScore.ai}-${soloScore.ties}`}
             className="rps-showdown-banner"
@@ -135,6 +169,9 @@ export function RockPaperScissors3DRoom(props: MultiplayerProps | SoloProps) {
   // Multiplayer Mode backed by real game_sessions
   return (
     <div className="rps-multiplayer-wrap">
+      <GameScene3D kind="hands" leftMove={props.selectedIndex}
+        rightMove={props.roundPhase === "reveal" && !revealCountdown ? props.roundAnswers.find((a) => a.user_id !== props.currentUserId && a.selected_option_index != null)?.selected_option_index : null} />
+      {revealCountdown > 0 && <p role="status" className="game-countdown">Clash in {revealCountdown}</p>}
       <div className="rps-cards-3d">
         {MOVES.map((m) => {
           const isSelected = props.selectedIndex === m.index;
@@ -150,7 +187,7 @@ export function RockPaperScissors3DRoom(props: MultiplayerProps | SoloProps) {
               whileTap={prefersReduced || props.disabled ? undefined : { scale: 0.95 }}
               transition={{ type: "spring", stiffness: 280, damping: 18 }}
             >
-              <span className="rps-emoji-3d" aria-hidden="true">{m.emoji}</span>
+              <span className="game-move-icon" aria-hidden="true">{m.index === 0 ? <span style={{ fontSize: 30 }}>✊</span> : m.index === 1 ? <Hand size={32} /> : <Scissors size={32} />}</span>
               <strong>{m.name}</strong>
               <span>{m.beats}</span>
               {isSelected && (
@@ -163,7 +200,7 @@ export function RockPaperScissors3DRoom(props: MultiplayerProps | SoloProps) {
         })}
       </div>
 
-      {props.roundPhase === "reveal" && props.roundAnswers.length >= 2 && (
+      {props.roundPhase === "reveal" && !revealCountdown && props.roundAnswers.length >= 2 && (
         <motion.div
           className="rps-showdown-banner"
           initial={prefersReduced ? false : { opacity: 0, y: 10 }}

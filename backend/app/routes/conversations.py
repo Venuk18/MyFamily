@@ -1,5 +1,7 @@
 import logging
-from datetime import datetime, timezone
+import threading
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -14,9 +16,11 @@ from app.schemas_catchup import (
     CatchUpAskResponse,
     CatchUpMessageInput,
     CatchUpMode,
+    CatchUpPeriod,
     CatchUpSummaryRequest,
     CatchUpSummaryResponse,
 )
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from app.services.catchup import answer_catchup_question, generate_catchup_summary
 from app.services.sarvam import (
     SarvamAPIError,
@@ -55,6 +59,8 @@ class MarkReadRequest(BaseModel):
 class AuthorizedCatchUpSummaryRequest(BaseModel):
     mode: CatchUpMode = "quick"
     days_away: int = Field(default=3, ge=0, le=365)
+    period: CatchUpPeriod = "since_last_visit"
+    timezone: str | None = Field(default=None, max_length=80)
 
 
 class AuthorizedCatchUpAskRequest(BaseModel):
@@ -585,10 +591,41 @@ async def mark_conversation_read(
     return {"status": "ok", "last_read_at": now_iso}
 
 
+def _parse_ts(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return None
+
+
+def _get_local_now(tz_name: str | None) -> datetime:
+    now_utc = datetime.now(timezone.utc)
+    if tz_name and tz_name.strip():
+        try:
+            return now_utc.astimezone(ZoneInfo(tz_name.strip()))
+        except ZoneInfoNotFoundError:
+            pass
+    return now_utc
+
+
 def _load_authorized_catchup_context(
-    supabase: Client, conversation_id: str, user_id: str
-) -> tuple[str, list[CatchUpMessageInput]]:
-    _require_participant(supabase, conversation_id, user_id)
+    supabase: Client,
+    conversation_id: str,
+    user_id: str,
+    *,
+    period: CatchUpPeriod = "all_recent",
+    tz_name: str | None = None,
+    allow_empty: bool = False,
+) -> tuple[str, list[CatchUpMessageInput], int, int, int]:
+    """Return (title, messages, unread_count, read_count, total_history_count)."""
+    part = _require_participant(supabase, conversation_id, user_id)
+    last_read_dt = _parse_ts(part.get("last_read_at"))
+
     conv_res = (
         supabase.table("conversations")
         .select("id, title")
@@ -602,17 +639,62 @@ def _load_authorized_catchup_context(
         .select("id, sender_id, content, attachment_type, attachment_name, created_at")
         .eq("conversation_id", conversation_id)
         .order("created_at", desc=True)
-        .limit(80)
+        .limit(120)
         .execute()
     )
-    rows = list(reversed(msgs_res.data or []))
-    if not rows:
+    all_rows = list(reversed(msgs_res.data or []))
+    total_history = len(all_rows)
+    if not all_rows:
+        if allow_empty:
+            return title, [], 0, 0, 0
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Conversation has no messages to analyze.",
         )
 
-    sender_ids = list({r["sender_id"] for r in rows})
+    local_now = _get_local_now(tz_name)
+    start_of_today = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_of_yesterday = start_of_today - timedelta(days=1)
+    start_of_7d = start_of_today - timedelta(days=6)
+
+    def _is_unread(row: dict) -> bool:
+        if row.get("sender_id") == user_id or last_read_dt is None:
+            return False
+        ts = _parse_ts(row.get("created_at"))
+        return bool(ts and ts > last_read_dt)
+
+    if period == "today":
+        selected_rows = [
+            r for r in all_rows
+            if (_parse_ts(r.get("created_at")) or start_of_today) >= start_of_today.astimezone(timezone.utc)
+        ]
+    elif period == "yesterday":
+        y_start = start_of_yesterday.astimezone(timezone.utc)
+        y_end = start_of_today.astimezone(timezone.utc)
+        selected_rows = [
+            r for r in all_rows
+            if (ts := _parse_ts(r.get("created_at"))) is not None and y_start <= ts < y_end
+        ]
+    elif period == "last_7_days":
+        w_start = start_of_7d.astimezone(timezone.utc)
+        selected_rows = [
+            r for r in all_rows
+            if (ts := _parse_ts(r.get("created_at"))) is not None and ts >= w_start
+        ]
+    elif period == "since_last_visit":
+        unread_rows = [r for r in all_rows if _is_unread(r)]
+        # Crucial: when unread count is 0, fall back cleanly to recent history instead of failing!
+        selected_rows = unread_rows if unread_rows else all_rows[-30:]
+    else:
+        selected_rows = all_rows[-60:]
+
+    unread_count = sum(1 for r in selected_rows if _is_unread(r))
+    read_count = len(selected_rows) - unread_count
+
+    if not selected_rows:
+        return title, [], 0, 0, total_history
+
+    sender_ids = list({r["sender_id"] for r in selected_rows})
     prof_res = (
         supabase.table("profiles")
         .select("id, full_name")
@@ -628,15 +710,27 @@ def _load_authorized_catchup_context(
             sender_name=names.get(row["sender_id"], "Member"),
             timestamp=row["created_at"],
             text=row.get("content") or "",
+            is_unread=_is_unread(row),
             attachment_summary=(
                 f"{row['attachment_type']}: {row.get('attachment_name') or 'attachment'}"
                 if row.get("attachment_type")
                 else None
             ),
         )
-        for row in rows
+        for row in selected_rows
     ]
-    return title, formatted
+    return title, formatted, unread_count, read_count, total_history
+
+
+_CATCHUP_CACHE_TTL_SEC = 300.0
+_CATCHUP_CACHE_MAX = 128
+_catchup_cache_lock = threading.Lock()
+_catchup_summary_cache: dict[tuple, tuple[float, CatchUpSummaryResponse]] = {}
+
+
+def clear_catchup_cache() -> None:
+    with _catchup_cache_lock:
+        _catchup_summary_cache.clear()
 
 
 @router.post("/{conversation_id}/catchup/summary", response_model=CatchUpSummaryResponse)
@@ -646,10 +740,89 @@ async def authorized_catchup_summary(
     current_user: AuthenticatedUser = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_admin),
 ) -> CatchUpSummaryResponse:
-    """Run Catch-Up AI strictly on authorized database messages for this user."""
-    title, messages = _load_authorized_catchup_context(supabase, conversation_id, current_user.id)
+    """
+    Run Catch-Up AI strictly on authorized database messages for this user.
+    Works seamlessly even when unread_count is 0 using selectable recent-history periods.
+    """
+    title, messages, unread_count, read_count, total_history = _load_authorized_catchup_context(
+        supabase,
+        conversation_id,
+        current_user.id,
+        period=payload.period,
+        tz_name=payload.timezone,
+        allow_empty=True,
+    )
+    period_labels = {
+        "today": "Today",
+        "yesterday": "Yesterday",
+        "last_7_days": "Last 7 Days",
+        "since_last_visit": "Since Last Visit" if unread_count > 0 else "Recent History (All Caught Up)",
+        "all_recent": "Recent Messages",
+    }
+
+    if total_history == 0:
+        return CatchUpSummaryResponse(
+            mode=payload.mode,
+            conversation_id=conversation_id,
+            conversation_title=title,
+            analyzed_message_count=0,
+            unread_message_count=0,
+            read_message_count=0,
+            period_used=payload.period,
+            is_all_caught_up=True,
+            empty_history=True,
+            period_label="No messages yet",
+            headline="No conversation history yet",
+            summary="This conversation doesn't have any messages yet. Start a friendly family chat and I'll happily recap it for you anytime!",
+            model_used="catchup-empty-state",
+        )
+
+    if not messages:
+        return CatchUpSummaryResponse(
+            mode=payload.mode,
+            conversation_id=conversation_id,
+            conversation_title=title,
+            analyzed_message_count=0,
+            unread_message_count=0,
+            read_message_count=0,
+            period_used=payload.period,
+            is_all_caught_up=True,
+            empty_history=False,
+            period_label=period_labels.get(payload.period, "Recent Messages"),
+            headline=f"Nothing new for {period_labels.get(payload.period, 'this period')}",
+            summary=(
+                "You're all caught up! No messages were sent during this timeframe. "
+                "Try Last 7 Days to revisit earlier family conversations."
+            ),
+            suggested_followups=[
+                "What happened in the last 7 days?",
+                "Are there any upcoming family plans?",
+            ],
+            model_used="catchup-all-caught-up",
+        )
+
+    latest_msg_id = messages[-1].id if messages else ""
+    cache_key = (
+        id(supabase),
+        current_user.id,
+        conversation_id,
+        payload.mode,
+        payload.period,
+        latest_msg_id,
+        len(messages),
+        unread_count,
+    )
+    now_mono = time.monotonic()
+    with _catchup_cache_lock:
+        hit = _catchup_summary_cache.get(cache_key)
+        if hit is not None:
+            exp, cached_resp = hit
+            if now_mono < exp:
+                return cached_resp.model_copy(update={"cached": True})
+            _catchup_summary_cache.pop(cache_key, None)
+
     try:
-        return await generate_catchup_summary(
+        summary = await generate_catchup_summary(
             CatchUpSummaryRequest(
                 conversation_id=conversation_id,
                 conversation_title=title,
@@ -659,6 +832,20 @@ async def authorized_catchup_summary(
                 messages=messages,
             )
         )
+        summary.unread_message_count = unread_count
+        summary.read_message_count = read_count
+        summary.period_used = payload.period
+        summary.is_all_caught_up = unread_count == 0
+        summary.empty_history = False
+        summary.cached = False
+        summary.period_label = period_labels.get(payload.period, summary.period_label)
+        if not summary.is_fallback:
+            with _catchup_cache_lock:
+                if len(_catchup_summary_cache) >= _CATCHUP_CACHE_MAX:
+                    oldest_key = next(iter(_catchup_summary_cache))
+                    _catchup_summary_cache.pop(oldest_key, None)
+                _catchup_summary_cache[cache_key] = (now_mono + _CATCHUP_CACHE_TTL_SEC, summary)
+        return summary
     except SarvamConfigError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except SarvamRateLimitError as exc:
@@ -677,7 +864,9 @@ async def authorized_catchup_ask(
     supabase: Client = Depends(get_supabase_admin),
 ) -> CatchUpAskResponse:
     """Answer a follow-up question grounded strictly in authorized database messages."""
-    title, messages = _load_authorized_catchup_context(supabase, conversation_id, current_user.id)
+    title, messages, _, _, _ = _load_authorized_catchup_context(
+        supabase, conversation_id, current_user.id, period="all_recent"
+    )
     from app.schemas_catchup import CatchUpAskRequest
 
     try:

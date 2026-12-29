@@ -333,7 +333,8 @@ describe("GamesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Play Solo vs AI/i }));
     expect(await screen.findByText(/Quick Solo Match vs MyFamily AI Companion/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Rock \(Crushes Scissors\)/i }));
-    expect(await screen.findByText(/^VS$/)).toBeInTheDocument();
+    expect(await screen.findByText(/Clash in 3/i)).toBeInTheDocument();
+    expect(await screen.findByText(/^VS$/, {}, { timeout: 6000 })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Spin Solo/i }));
     expect(await screen.findByRole("button", { name: /Spin the 3D Wheel/i })).toBeInTheDocument();

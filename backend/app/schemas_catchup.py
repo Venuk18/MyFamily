@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from app.schemas_games import GeneratedGamePreview
 
 CatchUpMode = Literal["quick", "detailed", "important"]
+CatchUpPeriod = Literal["today", "yesterday", "last_7_days", "since_last_visit", "all_recent"]
 
 
 class CatchUpMessageInput(BaseModel):
@@ -46,17 +47,62 @@ class CatchUpSummaryRequest(BaseModel):
     messages: list[CatchUpMessageInput] = Field(default_factory=list)
 
 
+class KeyHighlightItem(BaseModel):
+    title: str
+    summary: str
+    participants: list[str] = Field(default_factory=list)
+    date_or_time: str | None = None
+    source_message_ids: list[str] = Field(default_factory=list)
+
+
+class DecisionStructuredItem(BaseModel):
+    text: str
+    status: Literal["confirmed", "suggestion"] = "confirmed"
+    source_message_ids: list[str] = Field(default_factory=list)
+
+
+class ActionItemStructured(BaseModel):
+    task: str
+    assigned_to: str | None = None
+    due_date: str | None = None
+    source_message_ids: list[str] = Field(default_factory=list)
+
+
+class UpcomingPlanItem(BaseModel):
+    title: str
+    date_or_time: str | None = None
+    location: str | None = None
+    source_message_ids: list[str] = Field(default_factory=list)
+
+
+class FamilyMomentItem(BaseModel):
+    text: str
+    participants: list[str] = Field(default_factory=list)
+    source_message_ids: list[str] = Field(default_factory=list)
+
+
 class CatchUpSummaryResponse(BaseModel):
     mode: CatchUpMode
     conversation_id: str
     conversation_title: str
     analyzed_message_count: int
+    unread_message_count: int = 0
+    read_message_count: int = 0
+    period_used: str = "all_recent"
+    is_all_caught_up: bool = False
+    empty_history: bool = False
+    cached: bool = False
     simulated_unread_count: int | None = None
     period_label: str = "Recent conversation"
     batches_processed: int = 1
     is_fallback: bool = False
     headline: str
     summary: str
+    key_highlights: list[KeyHighlightItem] = Field(default_factory=list)
+    structured_decisions: list[DecisionStructuredItem] = Field(default_factory=list)
+    action_items: list[ActionItemStructured] = Field(default_factory=list)
+    upcoming_plans: list[UpcomingPlanItem] = Field(default_factory=list)
+    family_moments: list[FamilyMomentItem] = Field(default_factory=list)
     topics: list[TopicTimelineItem] = Field(default_factory=list)
     family_updates: list[GroundedItem] = Field(default_factory=list)
     decisions: list[GroundedItem] = Field(default_factory=list)

@@ -4,6 +4,7 @@ import type { ChatMessage } from "../data/demoFamily";
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:8000";
 
 export type CatchUpMode = "quick" | "detailed" | "important";
+export type CatchUpPeriod = "today" | "yesterday" | "last_7_days" | "since_last_visit" | "all_recent";
 
 export type CatchUpMessagePayload = {
   id: string;
@@ -33,17 +34,62 @@ export type AttributedStatement = {
   source_message_ids: string[];
 };
 
+export type KeyHighlightItem = {
+  title: string;
+  summary: string;
+  participants: string[];
+  date_or_time?: string | null;
+  source_message_ids: string[];
+};
+
+export type DecisionStructuredItem = {
+  text: string;
+  status: "confirmed" | "suggestion";
+  source_message_ids: string[];
+};
+
+export type ActionItemStructured = {
+  task: string;
+  assigned_to?: string | null;
+  due_date?: string | null;
+  source_message_ids: string[];
+};
+
+export type UpcomingPlanItem = {
+  title: string;
+  date_or_time?: string | null;
+  location?: string | null;
+  source_message_ids: string[];
+};
+
+export type FamilyMomentItem = {
+  text: string;
+  participants: string[];
+  source_message_ids: string[];
+};
+
 export type CatchUpSummaryResponse = {
   mode: CatchUpMode;
   conversation_id: string;
   conversation_title: string;
   analyzed_message_count: number;
+  unread_message_count?: number;
+  read_message_count?: number;
+  period_used?: string;
+  is_all_caught_up?: boolean;
+  empty_history?: boolean;
+  cached?: boolean;
   simulated_unread_count?: number | null;
   period_label?: string;
   batches_processed?: number;
   is_fallback?: boolean;
   headline: string;
   summary: string;
+  key_highlights?: KeyHighlightItem[];
+  structured_decisions?: DecisionStructuredItem[];
+  action_items?: ActionItemStructured[];
+  upcoming_plans?: UpcomingPlanItem[];
+  family_moments?: FamilyMomentItem[];
   topics: TopicTimelineItem[];
   family_updates?: GroundedItem[];
   decisions: GroundedItem[];

@@ -44,10 +44,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession ?? null);
+      setSession((prev) => {
+        if (prev?.user?.id && nextSession?.user?.id && prev.user.id !== nextSession.user.id) {
+          queryClient.clear();
+          try {
+            sessionStorage.removeItem("myfamily_preloaded_user");
+            localStorage.removeItem("myfamily.activeFamilyId");
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return nextSession ?? null;
+      });
       setLoading(false);
       if (!nextSession) {
         queryClient.clear();
+        try {
+          sessionStorage.removeItem("myfamily_preloaded_user");
+          localStorage.removeItem("myfamily.activeFamilyId");
+        } catch {
+          // ignore storage errors
+        }
       }
     });
 
@@ -106,6 +123,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     queryClient.clear();
+    try {
+      sessionStorage.removeItem("myfamily_preloaded_user");
+      sessionStorage.removeItem("myfamily_dismissed_home_brief");
+      localStorage.removeItem("myfamily.activeFamilyId");
+    } catch {
+      // ignore storage errors
+    }
     if (error) throw new Error(error.message);
   }
 

@@ -559,10 +559,22 @@ def build_proactive_home_brief(
         prefs=prefs,
     )
 
+    from app.services.festival_calendar import get_upcoming_festivals
+    upcoming_fests = get_upcoming_festivals(
+        tz_name=timezone_name or prefs.timezone,
+        days_ahead=5,
+        language=prefs.preferred_language,
+    )
+    soonest_fest = upcoming_fests[0] if upcoming_fests else None
+
     if total_unread > 0:
         headline = f"You have {total_unread} unread message{'s' if total_unread != 1 else ''}. Want me to catch you up?"
         primary_action = "catchup"
         dismiss_key = f"home_brief:unread:{total_unread}:{today_str}"
+    elif soonest_fest:
+        headline = soonest_fest["greeting"]
+        primary_action = "assistant"
+        dismiss_key = f"home_brief:{soonest_fest['occasion_key']}:{soonest_fest['days_until']}"
     elif upcoming_title:
         headline = f"Your group has \"{upcoming_title}\" coming up ({upcoming_date})."
         primary_action = "activity"
@@ -572,8 +584,8 @@ def build_proactive_home_brief(
         primary_action = "game" if proactive_res.suggestion.experience_type == "game" else "assistant"
         dismiss_key = f"home_brief:{proactive_res.suggestion.suggestion_key}"
     else:
-        headline = f"Welcome back to {fam_name}! Want to see what you missed or start a game?"
-        primary_action = "assistant"
+        headline = f"You're all caught up with {fam_name}! Want a quick recap or a festival plan?"
+        primary_action = "catchup"
         dismiss_key = f"home_brief:welcome:{today_str}"
 
     return ProactiveHomeBriefResponse(

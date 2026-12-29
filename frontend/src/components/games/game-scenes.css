@@ -1,0 +1,44 @@
+.game-scene {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 230px;
+  height: clamp(230px, 30vw, 360px);
+  border: 1px solid #3b5576;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at 50% 15%, #315d91, transparent 65%), linear-gradient(#142944, #101d30);
+}
+.game-scene-canvas { position: absolute; inset: 0; }
+.game-scene-canvas canvas { display: block; width: 100%; height: 100%; }
+.game-scene-caption {
+  position: absolute;
+  bottom: 10px;
+  left: 12px;
+  padding: 5px 10px;
+  border: 1px solid #ffffff36;
+  border-radius: 999px;
+  color: #e6efff;
+  background: #10243ebd;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  pointer-events: none;
+}
+.game-scene-fallback { position: absolute; inset: 0; display: grid; place-items: center; color: #f4e4cb; font-size: clamp(20px, 4vw, 34px); font-weight: 700; }
+.game-wheel-controls, .game-arena-controls { display: grid; gap: 12px; margin-top: 14px; }
+.game-scene-status { color: #48617e; font-size: 13px; }
+.game-move-icon { display: grid; place-items: center; min-height: 40px; }
+@media (max-width: 600px) {
+  .game-scene { height: 230px; border-radius: 15px; }
+}
+
+.game-fallback-wheel { height: 90%; max-width: 95%; filter: drop-shadow(0 7px 7px #0006); }
+.game-fallback-hands { display: flex; align-items: center; justify-content: center; gap: clamp(14px, 5vw, 48px); }
+.game-fallback-hands span { font-size: clamp(42px, 8vw, 82px); filter: drop-shadow(0 5px 6px #0005); }
+.game-fallback-hands strong { font-size: 16px; color: #f1c48c; }
+.game-countdown { color: #9a5820; font-weight: 750; text-align: center; font-size: 1.2rem; }
+.game-challenge-stage .game-scene { height: 180px; min-height: 180px; }
+.game-player-photo { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+@media (prefers-reduced-motion: reduce) {
+  .game-scene *, .game-wheel-controls *, .game-arena-controls * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

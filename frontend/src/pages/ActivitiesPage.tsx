@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { ActivityPreview } from "../features/activities/ActivityPreview";
+import { ActivityPollPanel } from "../features/activities/ActivityPollPanel";
 import { useAuth } from "../context/AuthContext";
 import {
   DISCOVERY_CATEGORIES,
@@ -885,6 +887,8 @@ export function ActivitiesPage() {
                 <div className="member-cards">
                   {joinedParticipants.map((p) => (
                     <div key={p.user_id} className="member-card-row">
+                      {p.avatar_url ? <img className="activity-member-avatar" src={p.avatar_url} alt="" /> :
+                        <span className="activity-member-avatar activity-member-initial" aria-hidden="true">{p.full_name.charAt(0).toUpperCase()}</span>}
                       <div className="member-card-copy"><strong>{p.full_name}</strong></div>
                       <span className="role-badge role-admin">joined</span>
                     </div>
@@ -936,6 +940,8 @@ export function ActivitiesPage() {
                   </div>
                 </>
               )}
+
+              <ActivityPollPanel key={selectedActivity.id} activityId={selectedActivity.id} closed={selectedActivity.status === "cancelled" || selectedActivity.status === "completed"} />
 
               <h4>Interactive Ideas, Votes &amp; Updates ({contributionsQuery.data?.length ?? 0})</h4>
               {selectedActivity.status !== "cancelled" && (
@@ -1228,6 +1234,7 @@ function ActivityCard({
   return (
     <div className="activity-card-btn surface-3d" style={{ cursor: "default" }}>
       <button type="button" className="activity-card-hit" onClick={onOpen}>
+        <ActivityPreview category={activity.category} />
         <div className="activity-card-top">
           <span className={`role-badge role-${activity.status === "confirmed" ? "admin" : "owner"}`}>
             {activity.status}

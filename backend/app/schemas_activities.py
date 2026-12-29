@@ -151,3 +151,34 @@ class ActivityContributionResponse(BaseModel):
     option_key: str | None = None
     created_at: str
 
+
+class ActivityPollCreateRequest(BaseModel):
+    kind: Literal["date", "location"]
+    question: str = Field(min_length=1, max_length=160)
+    options: list[str] = Field(min_length=2, max_length=6)
+
+    @model_validator(mode="after")
+    def validate_options(self) -> "ActivityPollCreateRequest":
+        self.question = self.question.strip()
+        self.options = [option.strip() for option in self.options]
+        if not self.question or any(not option or len(option) > 120 for option in self.options):
+            raise ValueError("Enter a question and non-empty options of at most 120 characters.")
+        if len({option.casefold() for option in self.options}) != len(self.options):
+            raise ValueError("Poll options must be distinct.")
+        if self.kind == "date":
+            for option in self.options:
+                _validate_iso_date(option)
+        return self
+
+
+class ActivityPollVoteRequest(BaseModel):
+    option_index: int = Field(ge=0, le=5)
+
+
+class ActivityPollResponse(BaseModel):
+    id: str
+    kind: Literal["date", "location"]
+    question: str
+    options: list[str]
+    counts: list[int]
+    my_vote: int | None = None

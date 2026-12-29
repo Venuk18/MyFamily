@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
   CalendarDays,
@@ -28,7 +28,8 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { CircleArtwork } from "./components/CircleArtwork";
-import { PageSkeleton } from "./components/Skeleton";
+import { LoginPreloadScreen, PRELOAD_SESSION_KEY } from "./components/LoginPreloadScreen";
+import { FloatingCompanion } from "./components/FloatingCompanion";
 import { useAuth } from "./context/AuthContext";
 import {
   CURRENT_DEMO_USER_ID,
@@ -36,53 +37,32 @@ import {
   DEMO_MEMBERS,
   getMemberById,
 } from "./data/demoFamily";
-
-import {
-  checkDemoAccess,
-  getMyProfile,
-  listFamilies,
-  listFamilyActivities,
-  listFamilyMembers,
-  listGameSessions,
-  listMyContacts,
-  listMyConversations,
-} from "./lib/api";
+import { CatchUpPage } from "./features/catchup/CatchUpPage";
+import { ChatPage } from "./features/chat/ChatPage";
+import { checkDemoAccess, getMyProfile, listFamilies, listFamilyMembers, listMyConversations } from "./lib/api";
 import type { Family, Profile } from "./lib/api";
-
+import { CreateFamilyPage } from "./pages/CreateFamilyPage";
 import { DashboardPage } from "./pages/DashboardPage";
-
+import { FamilyMembersPage } from "./pages/FamilyMembersPage";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { HomePage } from "./pages/HomePage";
-
+import { JoinFamilyPage } from "./pages/JoinFamilyPage";
+import { LoginPage } from "./pages/LoginPage";
+import { ProfilePage } from "./pages/ProfilePage";
+import { RealCatchUpPage } from "./pages/RealCatchUpPage";
+import { RealChatPage } from "./pages/RealChatPage";
+import { RegisterPage } from "./pages/RegisterPage";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { TasksPage } from "./pages/TasksPage";
 import { useChatStore } from "./store/chatStore";
 import { useUiStore } from "./uiStore";
 
-const loadCreateFamilyPage = () => import("./pages/CreateFamilyPage").then(m => ({ default: m.CreateFamilyPage }));
-const CreateFamilyPage = lazy(loadCreateFamilyPage);
-const FloatingCompanion = lazy(() => import("./components/FloatingCompanion").then(m => ({ default: m.FloatingCompanion })));
-const FamilyMembersPage = lazy(() => import("./pages/FamilyMembersPage").then(m => ({ default: m.FamilyMembersPage })));
-const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage").then(m => ({ default: m.ForgotPasswordPage })));
-const JoinFamilyPage = lazy(() => import("./pages/JoinFamilyPage").then(m => ({ default: m.JoinFamilyPage })));
-const LoginPage = lazy(() => import("./pages/LoginPage").then(m => ({ default: m.LoginPage })));
-const ProfilePage = lazy(() => import("./pages/ProfilePage").then(m => ({ default: m.ProfilePage })));
-const loadRealCatchUpPage = () => import("./pages/RealCatchUpPage").then(m => ({ default: m.RealCatchUpPage }));
-const RealCatchUpPage = lazy(loadRealCatchUpPage);
-const loadRealChatPage = () => import("./pages/RealChatPage").then(m => ({ default: m.RealChatPage }));
-const RealChatPage = lazy(loadRealChatPage);
-const RegisterPage = lazy(() => import("./pages/RegisterPage").then(m => ({ default: m.RegisterPage })));
-const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage").then(m => ({ default: m.ResetPasswordPage })));
-const TasksPage = lazy(() => import("./pages/TasksPage").then(m => ({ default: m.TasksPage })));
-const CatchUpPage = lazy(() => import("./features/catchup/CatchUpPage").then(m => ({ default: m.CatchUpPage })));
-const ChatPage = lazy(() => import("./features/chat/ChatPage").then(m => ({ default: m.ChatPage })));
-
-const loadActivitiesPage = () => import("./pages/ActivitiesPage").then(m => ({ default: m.ActivitiesPage }));
-const ActivitiesPage = lazy(loadActivitiesPage);
-const loadFamilyAssistantPage = () => import("./pages/FamilyAssistantPage").then(m => ({ default: m.FamilyAssistantPage }));
-const FamilyAssistantPage = lazy(loadFamilyAssistantPage);
-const loadGamesPage = () => import("./pages/GamesPage").then(m => ({ default: m.GamesPage }));
-const GamesPage = lazy(loadGamesPage);
+const ActivitiesPage = lazy(() => import("./pages/ActivitiesPage").then(m => ({ default: m.ActivitiesPage })));
+const FamilyAssistantPage = lazy(() => import("./pages/FamilyAssistantPage").then(m => ({ default: m.FamilyAssistantPage })));
+const GamesPage = lazy(() => import("./pages/GamesPage").then(m => ({ default: m.GamesPage })));
 
 function ExperiencePage({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<PageSkeleton cards={3} />}>{children}</Suspense>;
+  return <Suspense fallback={<div className="status-banner status-info" role="status"><Loader2 size={16} className="spin" /> Loading experience...</div>}>{children}</Suspense>;
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -167,13 +147,13 @@ function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/" replace /> : <ExperiencePage><LoginPage /></ExperiencePage>} />
-      <Route path="/register" element={user ? <Navigate to="/" replace /> : <ExperiencePage><RegisterPage /></ExperiencePage>} />
-      <Route path="/forgot-password" element={<ExperiencePage><ForgotPasswordPage /></ExperiencePage>} />
-      <Route path="/reset-password" element={<ExperiencePage><ResetPasswordPage /></ExperiencePage>} />
+      <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage />} />
+      <Route path="/register" element={user ? <Navigate to="/" replace /> : <RegisterPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
         path="/join"
-        element={user ? <AuthenticatedShell><ExperiencePage><JoinFamilyPage /></ExperiencePage></AuthenticatedShell> : <ExperiencePage><JoinFamilyPage /></ExperiencePage>}
+        element={user ? <AuthenticatedShell><JoinFamilyPage /></AuthenticatedShell> : <JoinFamilyPage />}
       />
 
       {/* Designated Demo Explorer (backend-verified demo accounts only) */}
@@ -184,8 +164,8 @@ function App() {
             <DemoShell>
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
-                <Route path="/chat" element={<ExperiencePage><ChatPage /></ExperiencePage>} />
-                <Route path="/catch-up" element={<ExperiencePage><CatchUpPage /></ExperiencePage>} />
+                <Route path="/chat" element={<ChatPage />} />
+                <Route path="/catch-up" element={<CatchUpPage />} />
                 <Route path="*" element={<DemoFuturePage />} />
               </Routes>
             </DemoShell>
@@ -201,16 +181,16 @@ function App() {
             <AuthenticatedShell>
               <Routes>
                 <Route path="/" element={<RealDashboard />} />
-                <Route path="/chat" element={<ExperiencePage><RealChatPage /></ExperiencePage>} />
-                <Route path="/catch-up" element={<ExperiencePage><RealCatchUpPage /></ExperiencePage>} />
+                <Route path="/chat" element={<RealChatPage />} />
+                <Route path="/catch-up" element={<RealCatchUpPage />} />
                 <Route path="/assistant" element={<ExperiencePage><FamilyAssistantPage /></ExperiencePage>} />
                 <Route path="/activities" element={<ExperiencePage><ActivitiesPage /></ExperiencePage>} />
                 <Route path="/games" element={<ExperiencePage><GamesPage /></ExperiencePage>} />
                 <Route path="/games/:sessionId" element={<ExperiencePage><GamesPage /></ExperiencePage>} />
-                <Route path="/tasks" element={<ExperiencePage><TasksPage /></ExperiencePage>} />
-                <Route path="/members" element={<ExperiencePage><FamilyMembersPage /></ExperiencePage>} />
-                <Route path="/families/new" element={<ExperiencePage><CreateFamilyPage /></ExperiencePage>} />
-                <Route path="/profile" element={<ExperiencePage><ProfilePage /></ExperiencePage>} />
+                <Route path="/tasks" element={<TasksPage />} />
+                <Route path="/members" element={<FamilyMembersPage />} />
+                <Route path="/families/new" element={<CreateFamilyPage />} />
+                <Route path="/profile" element={<ProfilePage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </AuthenticatedShell>
@@ -230,7 +210,6 @@ function App() {
 
 function AuthenticatedShell({ children }: { children: ReactNode }) {
   const { user, signOut } = useAuth();
-  const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
   const mobileNavOpen = useUiStore((state) => state.mobileNavOpen);
@@ -239,51 +218,37 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
   const activeFamilyId = useUiStore((state) => state.activeFamilyId);
   const setActiveFamilyId = useUiStore((state) => state.setActiveFamilyId);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [preloadedUserId, setPreloadedUserId] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem(PRELOAD_SESSION_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const needsPreload = Boolean(user?.id && preloadedUserId !== user.id);
 
   const profileQuery = useQuery({
     queryKey: ["my-profile"],
     queryFn: getMyProfile,
+    enabled: !needsPreload,
   });
 
   const familiesQuery = useQuery({
     queryKey: ["families"],
     queryFn: listFamilies,
+    enabled: !needsPreload,
   });
 
   const conversationsQuery = useQuery({
     queryKey: ["real-conversations"],
     queryFn: listMyConversations,
+    enabled: !needsPreload,
   });
 
   const totalUnread = (conversationsQuery.data ?? []).reduce((sum, c) => sum + c.unread_count, 0);
   const families = familiesQuery.data ?? [];
   const activeFamily: Family | null =
     families.find((f) => f.id === activeFamilyId) ?? families[0] ?? null;
-
-  function prefetchRoute(path: string) {
-    if (path === "/chat") {
-      void loadRealChatPage();
-      void queryClient.prefetchQuery({ queryKey: ["real-conversations"], queryFn: listMyConversations, staleTime: 60_000 });
-      void queryClient.prefetchQuery({ queryKey: ["my-contacts"], queryFn: () => listMyContacts(), staleTime: 60_000 });
-    } else if (path === "/assistant") {
-      void loadFamilyAssistantPage();
-      void queryClient.prefetchQuery({ queryKey: ["my-contacts"], queryFn: () => listMyContacts(), staleTime: 60_000 });
-    } else if (path === "/games") {
-      void loadGamesPage();
-      if (activeFamily?.id) {
-        void queryClient.prefetchQuery({ queryKey: ["game-sessions", activeFamily.id], queryFn: () => listGameSessions(activeFamily.id), staleTime: 60_000 });
-      }
-    } else if (path === "/activities") {
-      void loadActivitiesPage();
-      if (activeFamily?.id) {
-        void queryClient.prefetchQuery({ queryKey: ["family-activities", activeFamily.id], queryFn: () => listFamilyActivities(activeFamily.id), staleTime: 60_000 });
-      }
-    } else if (path === "/catch-up") {
-      void loadRealCatchUpPage();
-    } else if (path === "/families/new") {
-      void loadCreateFamilyPage();
-    }
-  }
 
   useEffect(() => {
     if (activeFamily && activeFamily.id !== activeFamilyId) {
@@ -332,6 +297,20 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
   async function handleSignOut() {
     await signOut();
     navigate("/login", { replace: true });
+  }
+
+  if (needsPreload && user) {
+    const fallbackFirst =
+      ((user.user_metadata?.full_name as string | undefined) || user.email?.split("@")[0] || "Friend")
+        .trim()
+        .split(/\s+/)[0];
+    return (
+      <LoginPreloadScreen
+        userId={user.id}
+        fallbackName={fallbackFirst}
+        onComplete={() => setPreloadedUserId(user.id)}
+      />
+    );
   }
 
   return (
@@ -412,22 +391,20 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
             <div className="nav-group" key={group.title}>
               <div className="nav-group-title">{group.title}</div>
               {realNavigation.filter(item => group.paths.includes(item.path)).map(({ label, path, icon: Icon, showUnread, accent }) => (
-            <NavLink
-              key={path}
-              to={path}
-              end={path === "/"}
-              onMouseEnter={() => prefetchRoute(path)}
-              onFocus={() => prefetchRoute(path)}
-              onClick={() => { closeMobileNav(); setSwitcherOpen(false); }}
-              className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""} ${accent ? "nav-link-accent" : ""}`}
-            >
-              <Icon size={19} strokeWidth={1.8} />
-              <span>{label}</span>
-              {showUnread && totalUnread > 0 && (
-                <span className="nav-badge">{totalUnread > 99 ? "99+" : totalUnread}</span>
-              )}
-              {accent && <span className="nav-sparkle"><Sparkles size={14} /></span>}
-            </NavLink>
+                <NavLink
+                  key={path}
+                  to={path}
+                  end={path === "/"}
+                  onClick={() => { closeMobileNav(); setSwitcherOpen(false); }}
+                  className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""} ${accent ? "nav-link-accent" : ""}`}
+                >
+                  <Icon size={19} strokeWidth={1.8} />
+                  <span>{label}</span>
+                  {showUnread && totalUnread > 0 && (
+                    <span className="nav-badge">{totalUnread > 99 ? "99+" : totalUnread}</span>
+                  )}
+                  {accent && <span className="nav-sparkle"><Sparkles size={14} /></span>}
+                </NavLink>
               ))}
             </div>
           ))}
@@ -552,8 +529,21 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
             <span>Activities</span>
           </NavLink>
         </nav>
+
+        {profile?.is_demo_account && (
+          <div style={{ marginTop: 8 }}>
+            <NavLink
+              to="/demo"
+              onClick={() => { closeMobileNav(); setSwitcherOpen(false); }}
+              className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`}
+            >
+              <Users size={19} strokeWidth={1.8} />
+              <span>Explore Demo</span>
+            </NavLink>
+          </div>
+        )}
       </main>
-      <Suspense fallback={null}><FloatingCompanion /></Suspense>
+      <FloatingCompanion />
     </div>
   );
 }
@@ -625,7 +615,7 @@ function RealDashboard() {
         ].map(({ title, detail, path, icon: Icon, tone }) => (
           <Link key={title} to={path} className={`dashboard-shortcut shortcut-${tone}`}
             state={title === "Write a story" ? { openStories: true } : undefined}
-            >
+          >
             <span className="shortcut-icon"><Icon size={22} strokeWidth={1.7} aria-hidden="true" /></span>
             <span className="shortcut-copy"><strong>{title}</strong><small>{detail}</small></span>
             <ArrowRight size={16} className="shortcut-arrow" aria-hidden="true" />

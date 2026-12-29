@@ -11,6 +11,9 @@ from app.schemas_activities import (
     ActivityContributionResponse,
     ActivityCreateRequest,
     ActivityParticipantResponse,
+    ActivityPollCreateRequest,
+    ActivityPollResponse,
+    ActivityPollVoteRequest,
     ActivityResponse,
     ActivityUpdateRequest,
     InviteParticipantsRequest,
@@ -612,3 +615,86 @@ async def complete_family_activity(
     )
     updated_row = (upd.data or [activity])[0]
     return _hydrate_activities(supabase, [updated_row])[0]
+
+
+def _activity_polls(supabase: Client, activity_id: str, user_id: str) -> list[ActivityPollResponse]:
+    rows = (supabase.table("activity_polls").select("*").eq("activity_id", activity_id)
+            .order("created_at").execute().data or [])
+    if not rows:
+        return []
+    votes = (supabase.table("activity_poll_votes").select("*")
+             .in_("poll_id", [row["id"] for row in rows]).execute().data or [])
+    results = []
+    for row in rows:
+        counts = [0] * len(row["options"])
+        mine = None
+        for vote in votes:
+            if vote["poll_id"] != row["id"]:
+                continue
+            index = vote["option_index"]
+            if 0 <= index < len(counts):
+                counts[index] += 1
+                if vote["user_id"] == user_id:
+                    mine = index
+        results.append(ActivityPollResponse(id=row["id"], kind=row["kind"], question=row["question"],
+                                            options=row["options"], counts=counts, my_vote=mine))
+    return results
+
+
+def _handle_poll_db_error(exc: APIError) -> None:
+    if getattr(exc, "code", None) in ("PGRST204", "PGRST205", "42P01", "42703"):
+        raise HTTPException(status_code=503, detail="Activity polls require migration 017_activity_polls.sql.") from exc
+    _handle_activity_db_error(exc)
+
+
+@router.get("/{activity_id}/polls", response_model=list[ActivityPollResponse])
+async def list_activity_polls(activity_id: str, current_user: AuthenticatedUser = Depends(get_current_user),
+                              supabase: Client = Depends(get_supabase_admin)) -> list[ActivityPollResponse]:
+    _load_activity_and_require_member(supabase, activity_id, current_user.id)
+    try:
+        return _activity_polls(supabase, activity_id, current_user.id)
+    except APIError as exc:
+        _handle_poll_db_error(exc)
+        raise
+
+
+@router.post("/{activity_id}/polls", response_model=ActivityPollResponse, status_code=201)
+async def create_activity_poll(activity_id: str, payload: ActivityPollCreateRequest,
+                               current_user: AuthenticatedUser = Depends(get_current_user),
+                               supabase: Client = Depends(get_supabase_admin)) -> ActivityPollResponse:
+    activity, _ = _load_activity_and_require_member(supabase, activity_id, current_user.id)
+    if activity.get("status") in ("cancelled", "completed"):
+        raise HTTPException(status_code=400, detail="This activity is closed.")
+    try:
+        row = supabase.table("activity_polls").insert({
+            "activity_id": activity_id, "kind": payload.kind, "question": payload.question,
+            "options": payload.options, "created_by": current_user.id,
+        }).execute().data[0]
+        return ActivityPollResponse(id=row["id"], kind=payload.kind, question=payload.question,
+                                    options=payload.options, counts=[0] * len(payload.options))
+    except APIError as exc:
+        _handle_poll_db_error(exc)
+        raise
+
+
+@router.put("/{activity_id}/polls/{poll_id}/vote", response_model=list[ActivityPollResponse])
+async def vote_activity_poll(activity_id: str, poll_id: str, payload: ActivityPollVoteRequest,
+                             current_user: AuthenticatedUser = Depends(get_current_user),
+                             supabase: Client = Depends(get_supabase_admin)) -> list[ActivityPollResponse]:
+    activity, _ = _load_activity_and_require_member(supabase, activity_id, current_user.id)
+    if activity.get("status") in ("cancelled", "completed"):
+        raise HTTPException(status_code=400, detail="This activity is closed.")
+    try:
+        row = (supabase.table("activity_polls").select("options").eq("id", poll_id)
+               .eq("activity_id", activity_id).limit(1).execute().data or [])
+        if not row:
+            raise HTTPException(status_code=404, detail="Poll not found.")
+        if payload.option_index >= len(row[0]["options"]):
+            raise HTTPException(status_code=422, detail="Invalid poll option.")
+        supabase.table("activity_poll_votes").upsert({
+            "poll_id": poll_id, "user_id": current_user.id, "option_index": payload.option_index,
+        }, on_conflict="poll_id,user_id").execute()
+        return _activity_polls(supabase, activity_id, current_user.id)
+    except APIError as exc:
+        _handle_poll_db_error(exc)
+        raise

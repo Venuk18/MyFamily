@@ -383,14 +383,178 @@ export function markConversationRead(conversationId: string, lastReadMessageId?:
   });
 }
 
+export type CatchUpPeriod = "today" | "yesterday" | "last_7_days" | "since_last_visit" | "all_recent";
+
 export function authorizedCatchUpSummary(
   conversationId: string,
   mode: "quick" | "detailed" | "important",
   daysAway = 3,
+  period: CatchUpPeriod = "since_last_visit",
+  timezone?: string,
 ) {
   return apiFetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}/catchup/summary`, {
     method: "POST",
-    body: JSON.stringify({ mode, days_away: daysAway }),
+    body: JSON.stringify({
+      mode,
+      days_away: daysAway,
+      period,
+      timezone: timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Festivals, Family Occasions & Real Interactive Polls
+// ---------------------------------------------------------------------------
+
+export type SuggestedPoll = {
+  question: string;
+  options: string[];
+};
+
+export type UpcomingOccasion = {
+  occasion_key: string;
+  occasion_id?: string;
+  slug: string;
+  title: string;
+  emoji: string;
+  category: string;
+  region: string;
+  date: string;
+  days_until: number;
+  is_user_defined: boolean;
+  person_name?: string | null;
+  accent: string;
+  greeting: string;
+  wish_text: string;
+  suggested_poll: SuggestedPoll;
+  activity_ideas: string[];
+  reminder_offset_days: number;
+  reminder_status: "ready" | "snoozed" | "dismissed" | "acted";
+  should_remind: boolean;
+  suppressed_reason?: string | null;
+};
+
+export type UpcomingOccasionsResponse = {
+  family_id: string;
+  today: string;
+  timezone: string;
+  language: string;
+  quiet_hours_active: boolean;
+  opted_out: boolean;
+  occasions: UpcomingOccasion[];
+};
+
+export type FamilyOccasionRecord = {
+  id: string;
+  family_id: string;
+  title: string;
+  occasion_type: "birthday" | "anniversary" | "custom";
+  person_name?: string | null;
+  month: number;
+  day: number;
+  year?: number | null;
+  reminder_days: number[];
+};
+
+export function getUpcomingOccasions(
+  familyId: string,
+  options?: { daysAhead?: number; region?: string; language?: string; timezone?: string },
+): Promise<UpcomingOccasionsResponse> {
+  const params = new URLSearchParams({ family_id: familyId });
+  if (options?.daysAhead) params.set("days_ahead", String(options.daysAhead));
+  if (options?.region) params.set("region", options.region);
+  if (options?.language) params.set("language", options.language);
+  params.set("timezone", options?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return apiFetch<UpcomingOccasionsResponse>(`/api/v1/occasions/upcoming?${params.toString()}`);
+}
+
+export function createFamilyOccasion(payload: {
+  family_id: string;
+  title: string;
+  occasion_type: "birthday" | "anniversary" | "custom";
+  person_name?: string | null;
+  month: number;
+  day: number;
+  year?: number | null;
+  reminder_days?: number[];
+}): Promise<FamilyOccasionRecord> {
+  return apiFetch<FamilyOccasionRecord>("/api/v1/occasions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteFamilyOccasion(occasionId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/occasions/${encodeURIComponent(occasionId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function recordOccasionReminderAction(payload: {
+  family_id: string;
+  occasion_key: string;
+  reminder_offset_days: number;
+  action: "shown" | "remind_later" | "dismissed" | "acted";
+  snooze_hours?: number;
+}): Promise<{ status: string; occasion_key: string; snoozed_until?: string | null }> {
+  return apiFetch("/api/v1/occasions/reminders/action", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export type PollOptionRecord = {
+  id: string;
+  label: string;
+  vote_count: number;
+  percentage: number;
+  voters: string[];
+};
+
+export type FamilyPollRecord = {
+  id: string;
+  family_id: string;
+  conversation_id?: string | null;
+  question: string;
+  occasion_key?: string | null;
+  status: "active" | "closed";
+  created_by: string;
+  creator_name: string;
+  created_at?: string | null;
+  total_participants: number;
+  my_option_id?: string | null;
+  options: PollOptionRecord[];
+};
+
+export function listFamilyPolls(familyId: string): Promise<FamilyPollRecord[]> {
+  return apiFetch<FamilyPollRecord[]>(`/api/v1/polls?family_id=${encodeURIComponent(familyId)}`);
+}
+
+export function createFamilyPoll(payload: {
+  family_id: string;
+  conversation_id?: string | null;
+  question: string;
+  options: string[];
+  occasion_key?: string | null;
+  confirmed: boolean;
+}): Promise<FamilyPollRecord> {
+  return apiFetch<FamilyPollRecord>("/api/v1/polls", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function voteFamilyPoll(pollId: string, optionId: string): Promise<FamilyPollRecord> {
+  return apiFetch<FamilyPollRecord>(`/api/v1/polls/${encodeURIComponent(pollId)}/vote`, {
+    method: "POST",
+    body: JSON.stringify({ option_id: optionId }),
+  });
+}
+
+export function closeFamilyPoll(pollId: string): Promise<FamilyPollRecord> {
+  return apiFetch<FamilyPollRecord>(`/api/v1/polls/${encodeURIComponent(pollId)}/close`, {
+    method: "POST",
   });
 }
 
@@ -1094,7 +1258,17 @@ export type GameSessionDetail = {
   round_answers: GameAnswerReveal[];
   leaderboard: GameScore[];
   winners: GameScore[];
+  wheel_spin_index?: number | null;
+  wheel_spun_at?: string | null;
+  reveal_started_at?: string | null;
 };
+
+export function spinGameWheel(sessionId: string, questionId: string): Promise<GameSessionDetail> {
+  return apiFetch(`/api/v1/games/${encodeURIComponent(sessionId)}/spin`, {
+    method: "POST",
+    body: JSON.stringify({ question_id: questionId }),
+  });
+}
 
 export function generateGamePreview(payload: {
   family_id: string;
@@ -1578,4 +1752,29 @@ export function getBondingInsights(familyId: string): Promise<BondingInsights> {
   return apiFetch<BondingInsights>(
     `/api/v1/assistant/bonding/insights?family_id=${encodeURIComponent(familyId)}`,
   );
+}
+
+export type ActivityPoll = {
+  id: string;
+  kind: "date" | "location";
+  question: string;
+  options: string[];
+  counts: number[];
+  my_vote: number | null;
+};
+
+export function listActivityPolls(activityId: string): Promise<ActivityPoll[]> {
+  return apiFetch(`/api/v1/activities/${encodeURIComponent(activityId)}/polls`);
+}
+
+export function createActivityPoll(activityId: string, payload: Pick<ActivityPoll, "kind" | "question" | "options">): Promise<ActivityPoll> {
+  return apiFetch(`/api/v1/activities/${encodeURIComponent(activityId)}/polls`, {
+    method: "POST", body: JSON.stringify(payload),
+  });
+}
+
+export function voteActivityPoll(activityId: string, pollId: string, optionIndex: number): Promise<ActivityPoll[]> {
+  return apiFetch(`/api/v1/activities/${encodeURIComponent(activityId)}/polls/${encodeURIComponent(pollId)}/vote`, {
+    method: "PUT", body: JSON.stringify({ option_index: optionIndex }),
+  });
 }

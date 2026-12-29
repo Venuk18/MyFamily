@@ -1,44 +1,73 @@
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowUpRight,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Heart,
   HelpCircle,
   ListChecks,
   Loader2,
+  MapPin,
   Megaphone,
+  MessageCircle,
   MessageSquareText,
   RefreshCw,
   Send,
   Sparkles,
+  UserCheck,
 } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { CompanionOrb } from "../components/CompanionOrb";
+import { OccasionsPanel } from "../components/OccasionsPanel";
+import { PollsPanel } from "../components/PollsPanel";
 import {
   authorizedCatchUpAsk,
   authorizedCatchUpSummary,
+  getMyProfile,
   listConversationMessages,
+  listFamilies,
   listMyConversations,
 } from "../lib/api";
-import type { MessageRecord } from "../lib/api";
+import type { CatchUpPeriod, MessageRecord } from "../lib/api";
 import type {
   CatchUpAskResponse,
   CatchUpMode,
   CatchUpSummaryResponse,
-  GroundedItem,
 } from "../services/catchupService";
 
 type ActiveTab = CatchUpMode | "ask";
 
-const SUGGESTED_QUESTIONS = [
-  "Did everyone agree to the new date?",
-  "Is there any task assigned to me?",
-  "What decisions were made?",
-  "What happened recently?",
+const PERIOD_OPTIONS: { id: CatchUpPeriod; label: string }[] = [
+  { id: "today", label: "Today" },
+  { id: "yesterday", label: "Yesterday" },
+  { id: "last_7_days", label: "Last 7 Days" },
+  { id: "since_last_visit", label: "Since Last Visit" },
 ];
+
+const SUGGESTED_QUESTIONS = [
+  "What did I miss about Sunday dinner?",
+  "Who is organizing the trip?",
+  "What plans need my response?",
+  "Summarize this in Telugu.",
+];
+
+function initials(name: string): string {
+  return (
+    name
+      .split(" ")
+      .filter(Boolean)
+      .map((p) => p[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "?"
+  );
+}
 
 export function RealCatchUpPage() {
   const navigate = useNavigate();
@@ -50,14 +79,36 @@ export function RealCatchUpPage() {
     queryFn: listMyConversations,
   });
 
+  const familiesQuery = useQuery({
+    queryKey: ["families"],
+    queryFn: listFamilies,
+  });
+
+  const profileQuery = useQuery({
+    queryKey: ["my-profile"],
+    queryFn: getMyProfile,
+  });
+
   const conversations = conversationsQuery.data ?? [];
   const [selectedConvId, setSelectedConvId] = useState(initialConv);
   const [activeTab, setActiveTab] = useState<ActiveTab>("quick");
+  const [selectedPeriod, setSelectedPeriod] = useState<CatchUpPeriod>("since_last_visit");
   const [questionInput, setQuestionInput] = useState("");
   const [qaHistory, setQaHistory] = useState<CatchUpAskResponse[]>([]);
+  const [draftPoll, setDraftPoll] = useState<{
+    question: string;
+    options: string[];
+    occasionKey?: string | null;
+  } | null>(null);
 
   const activeConv =
     conversations.find((c) => c.id === selectedConvId) ?? conversations[0] ?? null;
+
+  const activeFamilyId =
+    activeConv?.family_id ?? familiesQuery.data?.[0]?.id ?? null;
+  const activeFamilyName =
+    familiesQuery.data?.find((f) => f.id === activeFamilyId)?.name ?? activeConv?.title ?? "Your Family";
+  const preferredLanguage = profileQuery.data?.preferred_language ?? "en-IN";
 
   useEffect(() => {
     if (activeConv && activeConv.id !== selectedConvId) {
@@ -74,8 +125,13 @@ export function RealCatchUpPage() {
   const messages = messagesQuery.data ?? [];
 
   const summaryMutation = useMutation({
-    mutationFn: (mode: CatchUpMode) =>
-      authorizedCatchUpSummary(activeConv!.id, mode, 3) as Promise<CatchUpSummaryResponse>,
+    mutationFn: ({ mode, period }: { mode: CatchUpMode; period: CatchUpPeriod }) =>
+      authorizedCatchUpSummary(
+        activeConv!.id,
+        mode,
+        period === "last_7_days" ? 7 : period === "yesterday" ? 1 : 3,
+        period,
+      ) as Promise<CatchUpSummaryResponse>,
   });
 
   const askMutation = useMutation({
@@ -87,12 +143,19 @@ export function RealCatchUpPage() {
     },
   });
 
+  function triggerSummary(mode: CatchUpMode, period: CatchUpPeriod) {
+    if (!activeConv) return;
+    setActiveTab(mode);
+    setSelectedPeriod(period);
+    summaryMutation.mutate({ mode, period });
+  }
+
   useEffect(() => {
     if (activeConv?.id && activeTab !== "ask" && messages.length > 0) {
-      summaryMutation.mutate(activeTab);
+      summaryMutation.mutate({ mode: activeTab, period: selectedPeriod });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeConv?.id, activeTab, messages.length]);
+  }, [activeConv?.id, activeTab, selectedPeriod, messages.length]);
 
   function handleNavigateToSource(messageId: string) {
     if (!activeConv) return;
@@ -107,34 +170,84 @@ export function RealCatchUpPage() {
 
   const messageMap = new Map<string, MessageRecord>(messages.map((m) => [m.id, m]));
   const summaryData = summaryMutation.data;
+  const zeroUnread = Boolean(activeConv && activeConv.unread_count === 0);
+
+  // Derived structured fallbacks so even older cached payloads render beautifully
+  const keyHighlights = summaryData?.key_highlights?.length
+    ? summaryData.key_highlights
+    : (summaryData?.topics ?? []).map((t) => ({
+        title: t.topic,
+        summary: t.summary,
+        participants: [] as string[],
+        date_or_time: t.timeframe,
+        source_message_ids: t.source_message_ids,
+      }));
+
+  const structuredDecisions = summaryData?.structured_decisions?.length
+    ? summaryData.structured_decisions
+    : (summaryData?.decisions ?? []).map((d) => ({
+        text: d.text,
+        status: "confirmed" as const,
+        source_message_ids: d.source_message_ids,
+      }));
+
+  const actionItems = summaryData?.action_items?.length
+    ? summaryData.action_items
+    : (summaryData?.tasks_for_user ?? []).map((t) => ({
+        task: t.text,
+        assigned_to: null,
+        due_date: null,
+        source_message_ids: t.source_message_ids,
+      }));
+
+  const upcomingPlans = summaryData?.upcoming_plans?.length
+    ? summaryData.upcoming_plans
+    : (summaryData?.important_dates ?? summaryData?.upcoming_events ?? []).map((e) => ({
+        title: e.text,
+        date_or_time: null,
+        location: null,
+        source_message_ids: e.source_message_ids,
+      }));
+
+  const attentionQuestions =
+    summaryData?.questions_for_user && summaryData.questions_for_user.length > 0
+      ? summaryData.questions_for_user
+      : summaryData?.pending_matters ?? [];
+
+  const familyMoments = summaryData?.family_moments ?? [];
 
   return (
-    <div className="catchup-page">
-      <header className="catchup-hero">
-        <div className="catchup-hero-top">
+    <div className="catchup-page mf-cu-theme">
+      <header className="mf-cu-hero">
+        <div className="mf-cu-glow mf-cu-glow-blue" aria-hidden="true" />
+        <div className="mf-cu-glow mf-cu-glow-amber" aria-hidden="true" />
+
+        <div className="catchup-hero-top mf-cu-hero-inner">
           <div>
-            <div className="eyebrow"><span className="eyebrow-line" /> CATCH-UP AI · SARVAM AI</div>
-            <h1>Catch up on your conversations</h1>
+            <div className="mf-cu-kicker">
+              <Sparkles size={13} aria-hidden="true" /> FAMILY CATCH-UP AI
+            </div>
+            <h1>{activeFamilyName} Catch-Up</h1>
             <p>
-              AI summaries grounded strictly in your authorized database messages, with clickable
-              source references.
+              Clear, structured highlights grounded in your real messages—with clickable links to
+              every source.
             </p>
           </div>
           {activeConv && (
-            <div className="catchup-stats">
-              <div className="stat-chip">
-                <strong>{activeConv.unread_count}</strong>
-                <span>unread messages</span>
+            <div className="mf-cu-metrics">
+              <div className="mf-cu-metric">
+                <strong>{summaryData?.analyzed_message_count ?? messages.length}</strong>
+                <span>analyzed</span>
               </div>
-              <div className="stat-chip">
-                <strong>{messages.length}</strong>
-                <span>messages loaded</span>
+              <div className="mf-cu-metric amber">
+                <strong>{activeConv.unread_count}</strong>
+                <span>unread</span>
               </div>
             </div>
           )}
         </div>
 
-        <div className="catchup-controls">
+        <div className="catchup-controls mf-cu-hero-inner">
           <label className="catchup-select-wrap">
             <span>Conversation</span>
             <select
@@ -146,20 +259,24 @@ export function RealCatchUpPage() {
                 askMutation.reset();
               }}
             >
-              {conversations.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.title} ({c.unread_count} unread)
-                </option>
-              ))}
+              {conversations.length === 0 ? (
+                <option value="">No conversations yet</option>
+              ) : (
+                conversations.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title} ({c.unread_count} unread)
+                  </option>
+                ))
+              )}
             </select>
           </label>
 
-          <div className="catchup-tabs" role="tablist">
+          <div className="catchup-tabs" role="tablist" aria-label="Catch-Up mode">
             {(
               [
-                { id: "quick", label: "Quick Catch-Up" },
-                { id: "detailed", label: "Detailed Catch-Up" },
-                { id: "important", label: "Important Updates" },
+                { id: "quick", label: "Quick" },
+                { id: "detailed", label: "Detailed" },
+                { id: "important", label: "Important" },
                 { id: "ask", label: "Ask AI" },
               ] as const
             ).map((tab) => (
@@ -168,7 +285,7 @@ export function RealCatchUpPage() {
                 type="button"
                 role="tab"
                 aria-selected={activeTab === tab.id}
-                className={`catchup-tab ${activeTab === tab.id ? "catchup-tab-active" : ""}`}
+                className={`mf-cu-tab ${activeTab === tab.id ? "is-active" : ""}`}
                 onClick={() => setActiveTab(tab.id)}
               >
                 {tab.label}
@@ -176,23 +293,324 @@ export function RealCatchUpPage() {
             ))}
           </div>
         </div>
+
+        {activeConv && activeTab !== "ask" && (
+          <div className="mf-period-strip mf-cu-hero-inner" role="group" aria-label="Catch-Up time period">
+            {PERIOD_OPTIONS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`mf-cu-period ${selectedPeriod === p.id ? "is-active" : ""}`}
+                onClick={() => setSelectedPeriod(p.id)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        )}
       </header>
+
+      {/* Friendly Zero-Unread Companion */}
+      {activeConv && zeroUnread && messages.length > 0 && (
+        <section className="panel mf-cu-caught-up" aria-label="All caught up companion">
+          <div className="mf-caught-up-row">
+            <CompanionOrb state="idle" size="md" label="MyFamily Catch-Up Companion" />
+            <div className="mf-caught-up-copy">
+              <strong>You&apos;re all caught up!</strong>
+              <p>
+                Nothing unread in {activeConv.title}. Revisit Today, Yesterday, or Last 7 Days
+                anytime.
+              </p>
+            </div>
+          </div>
+          <div className="mf-caught-up-actions">
+            <button type="button" className="mf-cu-action-chip primary" onClick={() => triggerSummary("quick", "today")}>
+              Today&apos;s recap
+            </button>
+            <button type="button" className="mf-cu-action-chip" onClick={() => triggerSummary("detailed", "last_7_days")}>
+              Weekly highlights
+            </button>
+            <button type="button" className="mf-cu-action-chip" onClick={() => triggerSummary("important", "last_7_days")}>
+              Upcoming plans
+            </button>
+            <button
+              type="button"
+              className="mf-cu-action-chip"
+              onClick={() => {
+                setActiveTab("ask");
+                askMutation.mutate("What plans need my response?");
+              }}
+            >
+              Ask AI
+            </button>
+          </div>
+        </section>
+      )}
 
       {!activeConv || messages.length === 0 ? (
         <div className="panel catchup-empty">
-          <MessageSquareText size={26} />
-          <h3>No messages to analyze</h3>
-          <p>Join a group conversation or send messages first to run Catch-Up AI.</p>
+          <CompanionOrb state="idle" size="md" label="MyFamily Companion" />
+          <h3>No conversation history yet</h3>
+          <p>
+            Start a family conversation and I&apos;ll organize highlights, confirmed decisions,
+            plans, and action items for you.
+          </p>
+          <Link to="/chat" className="button button-dark" style={{ marginTop: 8 }}>
+            <MessageSquareText size={15} /> Start a family conversation
+          </Link>
         </div>
-      ) : activeTab === "ask" ? (
-        <div className="panel catchup-panel">
+      ) : activeTab !== "ask" && summaryMutation.isPending ? (
+        <div className="panel catchup-loading mf-cu-loading">
+          <Loader2 size={24} className="spin" />
+          <div>
+            <strong>Organizing {activeConv.title} highlights…</strong>
+            <span>Analyzing real messages for {PERIOD_OPTIONS.find((p) => p.id === selectedPeriod)?.label}.</span>
+          </div>
+        </div>
+      ) : activeTab !== "ask" && summaryMutation.isError ? (
+        <div className="panel catchup-error-panel" role="alert">
+          <AlertCircle size={22} />
+          <div>
+            <strong>Could not generate Catch-Up summary</strong>
+            <p>{summaryMutation.error instanceof Error ? summaryMutation.error.message : "Sarvam AI request failed."}</p>
+          </div>
+          <button
+            type="button"
+            className="button button-dark"
+            onClick={() => summaryMutation.mutate({ mode: activeTab, period: selectedPeriod })}
+          >
+            <RefreshCw size={15} /> Retry
+          </button>
+        </div>
+      ) : activeTab !== "ask" && summaryData ? (
+        <div className="mf-cu-sections">
+          {summaryData.is_fallback && (
+            <div className="status-banner status-error" role="alert">
+              <AlertCircle size={16} />
+              <span>AI returned an unexpected format twice. Retry or ask a specific question below.</span>
+              <button
+                type="button"
+                className="button button-outline retry-btn"
+                onClick={() => summaryMutation.mutate({ mode: activeTab, period: selectedPeriod })}
+              >
+                <RefreshCw size={13} /> Retry
+              </button>
+            </div>
+          )}
+
+          {/* Quick Overview */}
+          <section className="panel mf-cu-overview">
+            <div className="mf-cu-overview-head">
+              <div>
+                <span className="mf-cu-eyebrow">Quick Overview</span>
+                <h2>{summaryData.headline}</h2>
+              </div>
+              <div className="mf-cu-badges">
+                <span className="mf-count-badge unread">{summaryData.unread_message_count ?? 0} unread</span>
+                <span className="mf-count-badge read">
+                  {summaryData.read_message_count ?? summaryData.analyzed_message_count} read
+                </span>
+                <span className="mf-cu-period-badge">
+                  {summaryData.period_label ?? PERIOD_OPTIONS.find((p) => p.id === selectedPeriod)?.label}
+                </span>
+                {summaryData.cached && <span className="mf-cu-period-badge">Instant cache</span>}
+              </div>
+            </div>
+            <p className="mf-cu-overview-text">{summaryData.summary}</p>
+          </section>
+
+          {/* Key Highlights */}
+          {keyHighlights.length > 0 && (
+            <CollapsibleSection
+              title={`Key Highlights (${keyHighlights.length})`}
+              icon={<Sparkles size={16} />}
+              defaultOpen
+            >
+              <div className="mf-cu-highlight-grid">
+                {keyHighlights.map((hl, idx) => (
+                  <article key={idx} className="mf-cu-highlight-card">
+                    <div className="mf-cu-highlight-top">
+                      <strong>{hl.title}</strong>
+                      {hl.date_or_time && (
+                        <span className="mf-cu-meta-pill">
+                          <Clock size={11} aria-hidden="true" /> {hl.date_or_time}
+                        </span>
+                      )}
+                    </div>
+                    <p>{hl.summary}</p>
+                    {hl.participants.length > 0 && (
+                      <div className="mf-cu-avatars" aria-label="Participants">
+                        {hl.participants.slice(0, 5).map((name) => (
+                          <span key={name} className="mf-cu-avatar-chip" title={name}>
+                            <span className="mf-cu-avatar-dot" aria-hidden="true">{initials(name)}</span>
+                            <span>{name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <RealSourceRefs ids={hl.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
+                  </article>
+                ))}
+              </div>
+            </CollapsibleSection>
+          )}
+
+          <div className="mf-cu-two-col">
+            {/* Decisions Made */}
+            <CollapsibleSection
+              title={`Decisions Made (${structuredDecisions.length})`}
+              icon={<CheckCircle2 size={16} />}
+              defaultOpen
+            >
+              {structuredDecisions.length === 0 ? (
+                <p className="muted-copy">No confirmed decisions or suggestions found in this period.</p>
+              ) : (
+                <div className="mf-cu-list">
+                  {structuredDecisions.map((d, idx) => (
+                    <div key={idx} className="mf-cu-item">
+                      <span className={`mf-cu-status-pill ${d.status === "confirmed" ? "is-confirmed" : "is-suggestion"}`}>
+                        {d.status === "confirmed" ? "Confirmed" : "Suggestion"}
+                      </span>
+                      <p>{d.text}</p>
+                      <RealSourceRefs ids={d.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CollapsibleSection>
+
+            {/* Action Items */}
+            <CollapsibleSection
+              title={`Action Items (${actionItems.length})`}
+              icon={<ListChecks size={16} />}
+              defaultOpen
+            >
+              {actionItems.length === 0 ? (
+                <p className="muted-copy">No explicit action items found.</p>
+              ) : (
+                <div className="mf-cu-list">
+                  {actionItems.map((item, idx) => (
+                    <div key={idx} className="mf-cu-item">
+                      <p><strong>{item.task}</strong></p>
+                      {(item.assigned_to || item.due_date) && (
+                        <div className="mf-cu-item-meta">
+                          {item.assigned_to && (
+                            <span className="mf-cu-meta-pill">
+                              <UserCheck size={11} aria-hidden="true" /> {item.assigned_to}
+                            </span>
+                          )}
+                          {item.due_date && (
+                            <span className="mf-cu-meta-pill amber">
+                              <Calendar size={11} aria-hidden="true" /> Due {item.due_date}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <RealSourceRefs ids={item.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CollapsibleSection>
+          </div>
+
+          <div className="mf-cu-two-col">
+            {/* Upcoming Plans */}
+            <CollapsibleSection
+              title={`Upcoming Plans (${upcomingPlans.length})`}
+              icon={<Calendar size={16} />}
+              defaultOpen
+            >
+              {upcomingPlans.length === 0 ? (
+                <p className="muted-copy">No upcoming events mentioned in these messages.</p>
+              ) : (
+                <div className="mf-cu-list">
+                  {upcomingPlans.map((plan, idx) => (
+                    <div key={idx} className="mf-cu-item">
+                      <p><strong>{plan.title}</strong></p>
+                      {(plan.date_or_time || plan.location) && (
+                        <div className="mf-cu-item-meta">
+                          {plan.date_or_time && (
+                            <span className="mf-cu-meta-pill">
+                              <Clock size={11} aria-hidden="true" /> {plan.date_or_time}
+                            </span>
+                          )}
+                          {plan.location && (
+                            <span className="mf-cu-meta-pill amber">
+                              <MapPin size={11} aria-hidden="true" /> {plan.location}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <RealSourceRefs ids={plan.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CollapsibleSection>
+
+            {/* Questions Requiring Your Attention */}
+            <CollapsibleSection
+              title={`Needs Your Attention (${attentionQuestions.length})`}
+              icon={<HelpCircle size={16} />}
+              defaultOpen
+            >
+              {attentionQuestions.length === 0 ? (
+                <p className="muted-copy">No open questions waiting on you right now.</p>
+              ) : (
+                <div className="mf-cu-list">
+                  {attentionQuestions.map((q, idx) => (
+                    <div key={idx} className="mf-cu-item">
+                      <p>{q.text}</p>
+                      <div className="mf-cu-item-meta">
+                        <RealSourceRefs ids={q.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
+                        <Link
+                          to={`/chat?conv=${encodeURIComponent(activeConv.id)}`}
+                          className="mf-cu-open-chat"
+                        >
+                          <MessageCircle size={12} aria-hidden="true" /> Open conversation
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CollapsibleSection>
+          </div>
+
+          {/* Optional Family Moments (only when backed by actual messages) */}
+          {familyMoments.length > 0 && (
+            <CollapsibleSection
+              title={`Family Moments (${familyMoments.length})`}
+              icon={<Heart size={16} />}
+              defaultOpen
+            >
+              <div className="mf-cu-list">
+                {familyMoments.map((m, idx) => (
+                  <div key={idx} className="mf-cu-moment-card">
+                    <p>{m.text}</p>
+                    <RealSourceRefs ids={m.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
+                  </div>
+                ))}
+              </div>
+            </CollapsibleSection>
+          )}
+        </div>
+      ) : null}
+
+      {/* Inline Ask MyFamily AI */}
+      {activeConv && messages.length > 0 && (
+        <section className="panel mf-cu-ask-panel" aria-label="Ask MyFamily AI">
           <div className="panel-heading">
-            <div><h3>Ask AI about {activeConv.title}</h3></div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Sparkles size={16} className="mf-cu-accent-blue" aria-hidden="true" />
+              <h3>Ask MyFamily AI about {activeConv.title}</h3>
+            </div>
             <span className="grounding-pill">Grounded in {messages.length} messages</span>
           </div>
 
-          <div className="suggested-questions">
-            {SUGGESTED_QUESTIONS.map((q) => (
+          <div className="suggested-questions" style={{ marginTop: 10 }}>
+            {[...SUGGESTED_QUESTIONS, ...(summaryData?.suggested_followups ?? []).slice(0, 2)].map((q) => (
               <button
                 key={q}
                 type="button"
@@ -208,7 +626,7 @@ export function RealCatchUpPage() {
           <form className="ask-form" onSubmit={handleAskSubmit}>
             <input
               type="text"
-              placeholder="Ask anything about this conversation..."
+              placeholder="Ask anything or say 'Summarize this in Telugu'..."
               value={questionInput}
               onChange={(e) => setQuestionInput(e.target.value)}
               disabled={askMutation.isPending}
@@ -224,149 +642,73 @@ export function RealCatchUpPage() {
           </form>
 
           {askMutation.isError && (
-            <div className="status-banner status-error" role="alert">
+            <div className="status-banner status-error" role="alert" style={{ marginTop: 8 }}>
               <AlertCircle size={16} />
               <span>{askMutation.error instanceof Error ? askMutation.error.message : "Failed to ask AI."}</span>
             </div>
           )}
 
-          <div className="qa-list">
-            {qaHistory.map((item, idx) => (
-              <article key={idx} className="qa-card">
-                <div className="qa-question">Q: {item.question}</div>
-                <p className="qa-answer">{item.answer}</p>
-                <RealSourceRefs ids={item.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
-              </article>
-            ))}
-          </div>
-        </div>
-      ) : summaryMutation.isPending ? (
-        <div className="panel catchup-loading">
-          <Loader2 size={24} className="spin" />
-          <div>
-            <strong>Analyzing {activeConv.title} with Sarvam AI...</strong>
-            <span>Reading {messages.length} authorized messages.</span>
-          </div>
-        </div>
-      ) : summaryMutation.isError ? (
-        <div className="panel catchup-error-panel" role="alert">
-          <AlertCircle size={22} />
-          <div>
-            <strong>Could not generate Catch-Up summary</strong>
-            <p>{summaryMutation.error instanceof Error ? summaryMutation.error.message : "Sarvam AI request failed."}</p>
-          </div>
-          <button type="button" className="button button-dark" onClick={() => summaryMutation.mutate(activeTab)}>
-            <RefreshCw size={15} /> Retry
-          </button>
-        </div>
-      ) : summaryData ? (
-        <div className="catchup-results">
-          {summaryData.is_fallback && (
-            <div className="status-banner status-error" role="alert">
-              <AlertCircle size={16} />
-              <span>AI returned an unexpected format twice. You can retry or use Ask AI below.</span>
-              <button type="button" className="button button-outline retry-btn" onClick={() => summaryMutation.mutate(activeTab)}>
-                <RefreshCw size={13} /> Retry
-              </button>
+          {qaHistory.length > 0 && (
+            <div className="qa-list" style={{ marginTop: 12 }}>
+              {qaHistory.map((item, idx) => (
+                <article key={idx} className="qa-card">
+                  <div className="qa-question">Q: {item.question}</div>
+                  <p className="qa-answer">{item.answer}</p>
+                  <RealSourceRefs ids={item.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
+                </article>
+              ))}
             </div>
           )}
+        </section>
+      )}
 
-          <section className="panel catchup-overview-panel">
-            <div className="panel-heading">
-              <div><Sparkles size={16} className="accent-icon" /><h3>{summaryData.headline}</h3></div>
-              <span className="grounding-pill">
-                {summaryData.period_label ?? `${summaryData.analyzed_message_count} messages`} · {summaryData.model_used}
-              </span>
-            </div>
-            <p className="catchup-summary-copy">{summaryData.summary}</p>
-            {summaryData.suggested_followups && summaryData.suggested_followups.length > 0 && (
-              <div className="suggested-questions" style={{ marginTop: 14, marginBottom: 0 }}>
-                {summaryData.suggested_followups.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    className="question-chip"
-                    onClick={() => {
-                      setActiveTab("ask");
-                      askMutation.mutate(q);
-                    }}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {summaryData.topics.length > 0 && (
-            <section className="panel catchup-panel">
-              <div className="panel-heading"><div><Clock size={16} className="accent-icon" /><h3>Important Conversations</h3></div></div>
-              <div className="timeline-list">
-                {summaryData.topics.map((t, i) => (
-                  <div key={i} className="timeline-item">
-                    <div className="timeline-head"><strong>{t.topic}</strong><span>{t.timeframe}</span></div>
-                    <p>{t.summary}</p>
-                    <RealSourceRefs ids={t.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          <div className="catchup-cards-grid">
-            <RealGroundedCard title="Decisions Made" icon={<CheckCircle2 size={16} />} items={summaryData.decisions} messageMap={messageMap} onSelect={handleNavigateToSource} />
-            <RealGroundedCard title="Pending Matters" icon={<ListChecks size={16} />} items={summaryData.pending_matters ?? [...summaryData.tasks_for_user, ...summaryData.questions_for_user]} messageMap={messageMap} onSelect={handleNavigateToSource} />
-            <RealGroundedCard title="Important Dates & Events" icon={<Calendar size={16} />} items={summaryData.important_dates ?? summaryData.upcoming_events} messageMap={messageMap} onSelect={handleNavigateToSource} />
-            <RealGroundedCard title="Family Updates" icon={<HelpCircle size={16} />} items={summaryData.family_updates ?? summaryData.announcements} messageMap={messageMap} onSelect={handleNavigateToSource} />
-          </div>
-
-          {summaryData.who_said_what && summaryData.who_said_what.length > 0 && (
-            <section className="panel catchup-panel">
-              <div className="panel-heading"><div><h3>Who Said What</h3></div></div>
-              <div className="grounded-list">
-                {summaryData.who_said_what.map((item, idx) => (
-                  <div key={idx} className="grounded-item">
-                    <p><strong>{item.speaker}:</strong> {item.statement}</p>
-                    <RealSourceRefs ids={item.source_message_ids} messageMap={messageMap} onSelect={handleNavigateToSource} />
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+      {/* Festivals, Special Occasions & Real Interactive Polls */}
+      {activeFamilyId && (
+        <div className="mf-festivals-polls-grid">
+          <OccasionsPanel
+            familyId={activeFamilyId}
+            language={preferredLanguage}
+            onCreatePollFromOccasion={(poll) => setDraftPoll(poll)}
+          />
+          <PollsPanel
+            familyId={activeFamilyId}
+            familyName={activeFamilyName}
+            draftPoll={draftPoll}
+            onClearDraft={() => setDraftPoll(null)}
+          />
         </div>
-      ) : null}
+      )}
     </div>
   );
 }
 
-function RealGroundedCard({
+function CollapsibleSection({
   title,
   icon,
-  items,
-  messageMap,
-  onSelect,
+  defaultOpen = true,
+  children,
 }: {
   title: string;
-  icon: React.ReactNode;
-  items: GroundedItem[];
-  messageMap: Map<string, MessageRecord>;
-  onSelect: (id: string) => void;
+  icon: ReactNode;
+  defaultOpen?: boolean;
+  children: ReactNode;
 }) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
-    <section className="panel catchup-panel">
-      <div className="panel-heading"><div><span className="accent-icon">{icon}</span><h3>{title}</h3></div></div>
-      {items.length === 0 ? (
-        <p className="muted-copy">None found in these messages.</p>
-      ) : (
-        <div className="grounded-list">
-          {items.map((item, idx) => (
-            <div key={idx} className="grounded-item">
-              <p>{item.text}</p>
-              <RealSourceRefs ids={item.source_message_ids} messageMap={messageMap} onSelect={onSelect} />
-            </div>
-          ))}
-        </div>
-      )}
+    <section className="panel mf-cu-section">
+      <button
+        type="button"
+        className="mf-cu-section-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="mf-cu-section-title">
+          <span className="mf-cu-section-icon" aria-hidden="true">{icon}</span>
+          <strong>{title}</strong>
+        </span>
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && <div className="mf-cu-section-body">{children}</div>}
     </section>
   );
 }

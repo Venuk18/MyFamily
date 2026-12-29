@@ -118,6 +118,10 @@ class GameReadyRequest(BaseModel):
     is_ready: bool
 
 
+class GameWheelSpinRequest(BaseModel):
+    question_id: str = Field(min_length=1, max_length=120)
+
+
 class GameSubmitAnswerRequest(BaseModel):
     question_id: str = Field(min_length=1, max_length=120)
     selected_option_index: int | None = Field(default=None, ge=0, le=5)
@@ -244,3 +248,6 @@ class GameSessionDetailResponse(BaseModel):
     round_answers: list[GameAnswerRevealItem] = Field(default_factory=list)
     leaderboard: list[GameScoreResponse] = Field(default_factory=list)
     winners: list[GameScoreResponse] = Field(default_factory=list)
+    wheel_spin_index: int | None = Field(default=None, ge=0, le=5)
+    wheel_spun_at: str | None = None
+    reveal_started_at: str | None = None

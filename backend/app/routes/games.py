@@ -21,6 +21,7 @@ from app.schemas_games import (
     GameSessionDetailResponse,
     GameSessionSummaryResponse,
     GameSubmitAnswerRequest,
+    GameWheelSpinRequest,
     GeneratedGamePreview,
 )
 from app.services.assistant.preference_service import (
@@ -28,6 +29,7 @@ from app.services.assistant.preference_service import (
     get_member_preferences,
 )
 from app.services.games_ai import MAX_GAME_CONTEXT_MESSAGES, generate_who_knows_best_game
+from app.services.game_rules import rock_paper_scissors_points
 from app.services.sarvam import (
     SarvamAPIError,
     SarvamConfigError,
@@ -321,6 +323,18 @@ def _build_session_detail(
         winners=winners,
     )
 
+    wheel_spin_index = None
+    wheel_spun_at = None
+    if session.get("game_type") == "spin_wheel_challenge" and current_round > 0:
+        try:
+            spins = (supabase.table("game_wheel_spins").select("segment_index, created_at")
+                     .eq("session_id", sid).eq("round_number", current_round).limit(1).execute().data or [])
+            wheel_spin_index = spins[0]["segment_index"] if spins else None
+            wheel_spun_at = spins[0].get("created_at") if spins else None
+        except APIError:
+            # Older installations can still read existing game sessions.
+            pass
+
     return GameSessionDetailResponse(
         id=sid,
         family_id=session["family_id"],
@@ -361,6 +375,9 @@ def _build_session_detail(
         round_answers=round_answers,
         leaderboard=leaderboard,
         winners=winners,
+        wheel_spin_index=wheel_spin_index,
+        wheel_spun_at=wheel_spun_at,
+        reveal_started_at=session.get("updated_at") if round_phase == "reveal" else None,
     )
 
 
@@ -936,6 +953,37 @@ async def toggle_pause_game(
     return _build_session_detail(supabase, updated, current_user.id)
 
 
+@router.post("/{session_id}/spin", response_model=GameSessionDetailResponse)
+async def spin_game_wheel(
+    session_id: str,
+    payload: GameWheelSpinRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_admin),
+) -> GameSessionDetailResponse:
+    """Choose one persistent, server-side random result per wheel round."""
+    session, membership = _load_session_and_require_member(supabase, session_id, current_user.id)
+    _require_host_or_admin(session, membership, current_user.id)
+    if (session.get("game_type") != "spin_wheel_challenge" or session["status"] != "active"
+            or session["round_phase"] != "question" or session.get("is_paused")):
+        raise HTTPException(status_code=400, detail="The wheel is not ready to spin.")
+    round_number = int(session["current_round"])
+    questions = (supabase.table("game_questions").select("id").eq("session_id", session_id)
+                 .eq("round_number", round_number).limit(1).execute().data or [])
+    if not questions or questions[0]["id"] != payload.question_id:
+        raise HTTPException(status_code=409, detail="The round has changed. Refresh the game.")
+    try:
+        supabase.table("game_wheel_spins").insert({
+            "session_id": session_id, "round_number": round_number,
+            "segment_index": secrets.randbelow(6), "created_by": current_user.id,
+        }).execute()
+    except APIError as exc:
+        if getattr(exc, "code", None) != "23505":
+            raise HTTPException(status_code=503, detail="Wheel storage is unavailable. Apply migration 016.") from exc
+    # Updating the session also notifies existing Realtime subscribers.
+    supabase.table("game_sessions").update({"updated_at": datetime.now(timezone.utc).isoformat()}).eq("id", session_id).execute()
+    return _build_session_detail(supabase, session, current_user.id)
+
+
 @router.post("/{session_id}/answer", response_model=GameSessionDetailResponse)
 async def submit_game_answer(
     session_id: str,
@@ -982,6 +1030,15 @@ async def submit_game_answer(
         )
     q = q_res.data[0]
     rtype = q.get("response_type") or "multiple_choice"
+    if session.get("game_type") == "spin_wheel_challenge":
+        try:
+            spin = (supabase.table("game_wheel_spins").select("segment_index")
+                    .eq("session_id", session_id).eq("round_number", int(session["current_round"]))
+                    .limit(1).execute().data or [])
+        except APIError as exc:
+            raise HTTPException(status_code=503, detail="Wheel storage is unavailable. Apply migration 016.") from exc
+        if not spin:
+            raise HTTPException(status_code=409, detail="Spin the wheel before submitting a response.")
     options = list(q.get("options") or [])
 
     if payload.selected_option_index is not None and options and payload.selected_option_index >= len(options):
@@ -1009,7 +1066,13 @@ async def submit_game_answer(
     is_correct = False
     points_awarded = 0
 
-    if rtype in ("multiple_choice", "guessing", "prediction") and options:
+    if session.get("game_type") == "rock_paper_scissors":
+        if payload.selected_option_index not in (0, 1, 2):
+            raise HTTPException(status_code=422, detail="Choose rock, paper or scissors.")
+        # Opponents' secret moves are scored together at reveal.
+        is_correct = False
+        points_awarded = 0
+    elif rtype in ("multiple_choice", "guessing", "prediction") and options:
         if payload.selected_option_index is None:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Select an option.")
         is_correct = payload.selected_option_index == int(q.get("correct_option_index") or 0)
@@ -1043,6 +1106,8 @@ async def submit_game_answer(
     try:
         supabase.table("game_answers").insert(ans_insert).execute()
     except APIError as exc:
+        if getattr(exc, "code", None) == "23505":
+            raise HTTPException(status_code=409, detail="You have already submitted an answer for this round.") from exc
         msg = str(exc)
         if "PGRST204" in msg or "42703" in msg:
             for col in ("response_text", "target_user_id"):
@@ -1098,17 +1163,48 @@ async def reveal_round_answer(
 ) -> GameSessionDetailResponse:
     session, membership = _load_session_and_require_member(supabase, session_id, current_user.id)
     _require_host_or_admin(session, membership, current_user.id)
+    if session["status"] == "active" and session["round_phase"] == "reveal" and session.get("game_type") == "rock_paper_scissors":
+        _score_rock_paper_scissors(supabase, session)
+        return _build_session_detail(supabase, session, current_user.id)
     if session["status"] != "active" or session["round_phase"] != "question":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not in an active question phase.")
 
     updated = (
         supabase.table("game_sessions")
-        .update({"round_phase": "reveal"})
+        .update({"round_phase": "reveal", "updated_at": datetime.now(timezone.utc).isoformat()})
         .eq("id", session_id)
         .execute()
         .data[0]
     )
+    if updated.get("game_type") == "rock_paper_scissors":
+        _score_rock_paper_scissors(supabase, updated)
     return _build_session_detail(supabase, updated, current_user.id)
+
+
+def _score_rock_paper_scissors(supabase: Client, session: dict) -> None:
+    """Recompute totals from persisted answers, making repeated reveals safe."""
+    sid = session["id"]
+    questions = (supabase.table("game_questions").select("*").eq("session_id", sid)
+                 .eq("round_number", int(session["current_round"])).limit(1).execute().data or [])
+    if not questions:
+        return
+    q = questions[0]
+    answers = (supabase.table("game_answers").select("*").eq("question_id", q["id"]).execute().data or [])
+    for answer in answers:
+        move = answer.get("selected_option_index")
+        points = rock_paper_scissors_points(
+            move, [a["selected_option_index"] for a in answers if a["user_id"] != answer["user_id"]
+                   and a.get("selected_option_index") in (0, 1, 2)], int(q.get("points", 100)),
+        )
+        supabase.table("game_answers").update({"points_awarded": points, "is_correct": points > 0}).eq("id", answer["id"]).execute()
+    all_answers = (supabase.table("game_answers").select("*").eq("session_id", sid).execute().data or [])
+    for uid in {a["user_id"] for a in all_answers}:
+        mine = [a for a in all_answers if a["user_id"] == uid]
+        supabase.table("game_scores").update({
+            "score": sum(int(a.get("points_awarded") or 0) for a in mine),
+            "correct_count": sum(bool(a.get("is_correct")) for a in mine),
+            "answered_count": len(mine),
+        }).eq("session_id", sid).eq("user_id", uid).execute()
 
 
 @router.post("/{session_id}/next", response_model=GameSessionDetailResponse)

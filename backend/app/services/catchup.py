@@ -6,6 +6,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.schemas_catchup import (
+    ActionItemStructured,
     ActivityProposal,
     AssistantChatRequest,
     AssistantChatResponse,
@@ -17,9 +18,13 @@ from app.schemas_catchup import (
     CatchUpMessageInput,
     CatchUpSummaryRequest,
     CatchUpSummaryResponse,
+    DecisionStructuredItem,
+    FamilyMomentItem,
     GroundedItem,
+    KeyHighlightItem,
     TaskProposal,
     TopicTimelineItem,
+    UpcomingPlanItem,
 )
 from app.services.sarvam import (
     SarvamMalformedResponseError,
@@ -168,6 +173,100 @@ def _dedupe_topics(topics: list[TopicTimelineItem]) -> list[TopicTimelineItem]:
     return list(by_key.values())
 
 
+def _parse_str_list(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return list(dict.fromkeys([s.strip() for s in raw if isinstance(s, str) and s.strip()]))[:8]
+
+
+def _parse_key_highlights(raw_list: Any, valid_ids: set[str]) -> list[KeyHighlightItem]:
+    if not isinstance(raw_list, list):
+        return []
+    items: list[KeyHighlightItem] = []
+    for entry in raw_list:
+        if isinstance(entry, dict) and isinstance(entry.get("title"), str) and isinstance(entry.get("summary"), str):
+            title, summ = entry["title"].strip(), entry["summary"].strip()
+            if title and summ:
+                items.append(
+                    KeyHighlightItem(
+                        title=title,
+                        summary=summ,
+                        participants=_parse_str_list(entry.get("participants")),
+                        date_or_time=str(entry.get("date_or_time")).strip() if entry.get("date_or_time") else None,
+                        source_message_ids=_filter_valid_ids(entry.get("source_message_ids"), valid_ids),
+                    )
+                )
+    return items
+
+
+def _parse_structured_decisions(raw_list: Any, valid_ids: set[str]) -> list[DecisionStructuredItem]:
+    if not isinstance(raw_list, list):
+        return []
+    items: list[DecisionStructuredItem] = []
+    for entry in raw_list:
+        if isinstance(entry, dict) and isinstance(entry.get("text"), str) and entry["text"].strip():
+            raw_status = str(entry.get("status") or "confirmed").strip().lower()
+            d_status = "suggestion" if "suggest" in raw_status else "confirmed"
+            items.append(
+                DecisionStructuredItem(
+                    text=entry["text"].strip(),
+                    status=d_status,
+                    source_message_ids=_filter_valid_ids(entry.get("source_message_ids"), valid_ids),
+                )
+            )
+    return items
+
+
+def _parse_action_items(raw_list: Any, valid_ids: set[str]) -> list[ActionItemStructured]:
+    if not isinstance(raw_list, list):
+        return []
+    items: list[ActionItemStructured] = []
+    for entry in raw_list:
+        if isinstance(entry, dict) and isinstance(entry.get("task"), str) and entry["task"].strip():
+            items.append(
+                ActionItemStructured(
+                    task=entry["task"].strip(),
+                    assigned_to=str(entry.get("assigned_to")).strip() if entry.get("assigned_to") else None,
+                    due_date=str(entry.get("due_date")).strip() if entry.get("due_date") else None,
+                    source_message_ids=_filter_valid_ids(entry.get("source_message_ids"), valid_ids),
+                )
+            )
+    return items
+
+
+def _parse_upcoming_plans(raw_list: Any, valid_ids: set[str]) -> list[UpcomingPlanItem]:
+    if not isinstance(raw_list, list):
+        return []
+    items: list[UpcomingPlanItem] = []
+    for entry in raw_list:
+        if isinstance(entry, dict) and isinstance(entry.get("title"), str) and entry["title"].strip():
+            items.append(
+                UpcomingPlanItem(
+                    title=entry["title"].strip(),
+                    date_or_time=str(entry.get("date_or_time")).strip() if entry.get("date_or_time") else None,
+                    location=str(entry.get("location")).strip() if entry.get("location") else None,
+                    source_message_ids=_filter_valid_ids(entry.get("source_message_ids"), valid_ids),
+                )
+            )
+    return items
+
+
+def _parse_family_moments(raw_list: Any, valid_ids: set[str]) -> list[FamilyMomentItem]:
+    if not isinstance(raw_list, list):
+        return []
+    items: list[FamilyMomentItem] = []
+    for entry in raw_list:
+        if isinstance(entry, dict) and isinstance(entry.get("text"), str) and entry["text"].strip():
+            items.append(
+                FamilyMomentItem(
+                    text=entry["text"].strip(),
+                    participants=_parse_str_list(entry.get("participants")),
+                    source_message_ids=_filter_valid_ids(entry.get("source_message_ids"), valid_ids),
+                )
+            )
+    return items
+
+
 def _build_period_label(messages: list[CatchUpMessageInput], days_away: int) -> str:
     if not messages:
         return "No messages"
@@ -199,10 +298,16 @@ async def _summarize_batch(
         "6. Every item in topics, family_updates, decisions, pending_matters, important_dates, who_said_what, "
         "missed_highlights, tasks_for_user, and questions_for_user MUST cite exact `[id: ...]` values in `source_message_ids`.\n"
         "7. Leave arrays empty ([]) when there is no relevant information. Never invent details.\n"
-        "8. Respond with ONLY a single valid JSON object (no markdown fences) matching this schema:\n"
+        '8. Never invent assignments, deadlines, locations, or events not explicitly mentioned in messages. Use null when omitted.\n'
+        '9. Respond with ONLY a single valid JSON object (no markdown fences) matching this schema:\n'
         "{\n"
         '  "headline": "concise specific headline",\n'
-        '  "summary": "2-4 sentence specific overview of what happened",\n'
+        '  "summary": "2-3 sentence crisp natural overview of what happened",\n'
+        '  "key_highlights": [{"title": "...", "summary": "...", "participants": ["..."], "date_or_time": null, "source_message_ids": ["..."]}],\n'
+        '  "structured_decisions": [{"text": "...", "status": "confirmed or suggestion", "source_message_ids": ["..."]}],\n'
+        '  "action_items": [{"task": "...", "assigned_to": null, "due_date": null, "source_message_ids": ["..."]}],\n'
+        '  "upcoming_plans": [{"title": "...", "date_or_time": null, "location": null, "source_message_ids": ["..."]}],\n'
+        '  "family_moments": [{"text": "...", "participants": ["..."], "source_message_ids": ["..."]}],\n'
         '  "topics": [{"topic": "...", "timeframe": "...", "summary": "...", "source_message_ids": ["..."]}],\n'
         '  "family_updates": [{"text": "...", "source_message_ids": ["..."]}],\n'
         '  "decisions": [{"text": "...", "source_message_ids": ["..."]}],\n'
@@ -241,6 +346,11 @@ async def generate_catchup_summary(request: CatchUpSummaryRequest) -> CatchUpSum
 
     all_headlines: list[str] = []
     all_summaries: list[str] = []
+    key_highlights: list[KeyHighlightItem] = []
+    structured_decisions: list[DecisionStructuredItem] = []
+    action_items: list[ActionItemStructured] = []
+    upcoming_plans: list[UpcomingPlanItem] = []
+    family_moments: list[FamilyMomentItem] = []
     topics: list[TopicTimelineItem] = []
     family_updates: list[GroundedItem] = []
     decisions: list[GroundedItem] = []
@@ -263,6 +373,11 @@ async def generate_catchup_summary(request: CatchUpSummaryRequest) -> CatchUpSum
             if isinstance(parsed.get("summary"), str) and parsed["summary"].strip():
                 all_summaries.append(parsed["summary"].strip())
 
+            key_highlights.extend(_parse_key_highlights(parsed.get("key_highlights"), valid_ids))
+            structured_decisions.extend(_parse_structured_decisions(parsed.get("structured_decisions"), valid_ids))
+            action_items.extend(_parse_action_items(parsed.get("action_items"), valid_ids))
+            upcoming_plans.extend(_parse_upcoming_plans(parsed.get("upcoming_plans"), valid_ids))
+            family_moments.extend(_parse_family_moments(parsed.get("family_moments"), valid_ids))
             topics.extend(_parse_topics(parsed.get("topics"), valid_ids))
             family_updates.extend(_parse_grounded_items(parsed.get("family_updates"), valid_ids))
             decisions.extend(_parse_grounded_items(parsed.get("decisions"), valid_ids))
@@ -301,6 +416,33 @@ async def generate_catchup_summary(request: CatchUpSummaryRequest) -> CatchUpSum
     merged_dates = _dedupe_grounded([*important_dates, *upcoming_events])
     merged_pending = _dedupe_grounded([*pending_matters, *tasks_for_user, *questions_for_user])
 
+    # Backfill structured sections cleanly from legacy fields when AI omits them
+    if not key_highlights and topics:
+        key_highlights = [
+            KeyHighlightItem(
+                title=t.topic,
+                summary=t.summary,
+                date_or_time=t.timeframe,
+                source_message_ids=t.source_message_ids,
+            )
+            for t in _dedupe_topics(topics)
+        ]
+    if not structured_decisions and decisions:
+        structured_decisions = [
+            DecisionStructuredItem(text=d.text, status="confirmed", source_message_ids=d.source_message_ids)
+            for d in _dedupe_grounded(decisions)
+        ]
+    if not action_items and tasks_for_user:
+        action_items = [
+            ActionItemStructured(task=t.text, source_message_ids=t.source_message_ids)
+            for t in _dedupe_grounded(tasks_for_user)
+        ]
+    if not upcoming_plans and merged_dates:
+        upcoming_plans = [
+            UpcomingPlanItem(title=d.text, source_message_ids=d.source_message_ids)
+            for d in merged_dates
+        ]
+
     return CatchUpSummaryResponse(
         mode=request.mode,
         conversation_id=request.conversation_id,
@@ -312,6 +454,11 @@ async def generate_catchup_summary(request: CatchUpSummaryRequest) -> CatchUpSum
         is_fallback=False,
         headline=all_headlines[0] if all_headlines else f"Catch-Up for {request.conversation_title}",
         summary=" ".join(dict.fromkeys(all_summaries)),
+        key_highlights=key_highlights,
+        structured_decisions=structured_decisions,
+        action_items=action_items,
+        upcoming_plans=upcoming_plans,
+        family_moments=family_moments,
         topics=_dedupe_topics(topics),
         family_updates=_dedupe_grounded([*family_updates, *announcements]),
         decisions=_dedupe_grounded(decisions),

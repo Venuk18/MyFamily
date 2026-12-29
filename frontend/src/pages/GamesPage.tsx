@@ -42,6 +42,7 @@ import {
   revealGameAnswer,
   setGamePlayerReady,
   startGameSession,
+  spinGameWheel,
   submitGameAnswer,
   togglePauseGame,
 } from "../lib/api";
@@ -52,6 +53,7 @@ import { useUiStore } from "../uiStore";
 
 const RockPaperScissors3DRoom = lazy(() => import("../components/games/RockPaperScissors3DRoom").then(m => ({ default: m.RockPaperScissors3DRoom })));
 const SpinWheel3DRoom = lazy(() => import("../components/games/SpinWheel3DRoom").then(m => ({ default: m.SpinWheel3DRoom })));
+const GameScene3D = lazy(() => import("../components/games/GameScene3D").then(m => ({ default: m.GameScene3D })));
 
 const GAME_CATEGORIES = [
   { value: "bonding_game", label: "Bonding Game", tagline: "Personal & warm group trivia" },
@@ -219,6 +221,8 @@ export function GamesPage() {
     queryKey: ["game-session", sessionId],
     queryFn: () => getGameSession(sessionId!),
     enabled: Boolean(sessionId),
+    refetchInterval: query => query.state.data?.status === "active" ? 5000 : query.state.data?.status === "lobby" ? 10000 : false,
+    refetchOnReconnect: true,
   });
 
   // Supabase Realtime synchronization for active game room
@@ -398,6 +402,12 @@ export function GamesPage() {
       queryClient.setQueryData(["game-session", updated.id], updated);
     },
     onError: (err) => setFeedback({ type: "error", text: err instanceof Error ? err.message : "Could not submit answer." }),
+  });
+
+  const spinMutation = useMutation({
+    mutationFn: ({ sid, qid }: { sid: string; qid: string }) => spinGameWheel(sid, qid),
+    onSuccess: (updated) => queryClient.setQueryData(["game-session", updated.id], updated),
+    onError: (err) => setFeedback({ type: "error", text: err instanceof Error ? err.message : "Could not spin the wheel." }),
   });
 
   const revealMutation = useMutation({
@@ -627,7 +637,7 @@ export function GamesPage() {
                     key={p.user_id}
                     className={`player-tile ${p.is_ready ? "player-tile-ready" : ""}`}
                   >
-                    <span className="player-avatar" aria-hidden="true">{playerInitials(p.full_name)}</span>
+                    <span className="player-avatar" aria-hidden="true">{p.avatar_url ? <img className="game-player-photo" src={p.avatar_url} alt="" /> : playerInitials(p.full_name)}</span>
                     <div className="member-card-copy">
                       <strong>{p.full_name}</strong>
                       <span>{p.status === "joined" ? (p.is_ready ? "Ready to play" : "Joined") : p.status}</span>
@@ -695,11 +705,22 @@ export function GamesPage() {
                   style={{ width: `${Math.min(100, Math.round((q.round_number / Math.max(1, game.total_rounds)) * 100))}%` }}
                 />
               </div>
-              <p className="game-prompt">{q.prompt}</p>
+              <p className="game-prompt">{game.game_type === "spin_wheel_challenge" ? "Spin the wheel to reveal your shared challenge." : q.prompt}</p>
+
+              {game.game_type !== "spin_wheel_challenge" && game.game_type !== "rock_paper_scissors" && (
+                <Suspense fallback={null}>
+                  <div className="game-challenge-stage"><GameScene3D kind="quiz" /></div>
+                </Suspense>
+              )}
 
               {game.game_type === "spin_wheel_challenge" && (
                 <div style={{ marginTop: 12 }}>
-                  <Suspense fallback={<div role="status" className="status-banner status-info">Loading wheel...</div>}><SpinWheel3DRoom mode="multiplayer" promptOverride={q.prompt} /></Suspense>
+                  <Suspense fallback={<div role="status" className="status-banner status-info">Loading wheel...</div>}>
+                    <SpinWheel3DRoom key={q.id} mode="multiplayer" wheelIndex={game.wheel_spin_index} wheelSpunAt={game.wheel_spun_at}
+                      canSpin={isHost && game.round_phase === "question" && !game.is_paused}
+                      busy={spinMutation.isPending}
+                      onRequestSpin={() => spinMutation.mutate({ sid: game.id, qid: q.id })} />
+                  </Suspense>
                 </div>
               )}
 
@@ -710,7 +731,9 @@ export function GamesPage() {
                   selectedIndex={game.my_answer_option_index}
                   disabled={answerDisabled}
                   roundPhase={game.round_phase}
+                  revealStartedAt={game.reveal_started_at}
                   roundAnswers={game.round_answers}
+                  currentUserId={user?.id}
                   onPickMove={(idx) =>
                     answerMutation.mutate({
                       sid: game.id,
@@ -727,7 +750,7 @@ export function GamesPage() {
                     className="game-response-input"
                     placeholder="Write your creative response..."
                     value={alreadyAnswered ? (game.my_response_text ?? "") : textAnswer}
-                    disabled={answerDisabled}
+                    disabled={answerDisabled || (game.game_type === "spin_wheel_challenge" && game.wheel_spin_index == null)}
                     onChange={(e) => setTextAnswer(e.target.value)}
                   />
                   {!alreadyAnswered && (
@@ -735,7 +758,7 @@ export function GamesPage() {
                       <button
                         type="button"
                         className="button button-dark"
-                        disabled={answerDisabled || !textAnswer.trim()}
+                        disabled={answerDisabled || !textAnswer.trim() || (game.game_type === "spin_wheel_challenge" && game.wheel_spin_index == null)}
                         onClick={() =>
                           answerMutation.mutate({
                             sid: game.id,
