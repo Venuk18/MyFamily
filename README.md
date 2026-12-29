@@ -70,21 +70,20 @@ Verified against official `docs.sarvam.ai` documentation **and** live API probes
 
 A seeded multi-generational demo ecosystem (**The Sharma Family** + **The College Friends** + **Cousins & Youth Squad**) already exists with realistic conversations (English + Telugu), unread messages, festivals, live polls, activities, tasks, and games:
 
-| Persona | Full Name | Username | Email |
-| --- | --- | --- | --- |
-| Father (Owner) | Rajesh Sharma | `rajesh` | `rajesh.dev@myfamily.local` |
-| Mother (Admin) | Sunita Sharma | `sunita` | `sunita.dev@myfamily.local` |
-| Son (Working Prof.) | Arjun Sharma | `arjun` | `arjun.dev@myfamily.local` |
-| Daughter | Priya Sharma | `priya` | `priya.dev@myfamily.local` |
-| Uncle | Amit Sharma | `amit` | `amit.dev@myfamily.local` |
-| Cousin (Student) | Ananya Sharma | `ananya` | `ananya.dev@myfamily.local` |
-| College Friend | Rahul Verma | `rahul` | `rahul.dev@myfamily.local` |
-| College Friend | Karthik Reddy | `karthik` | `karthik.dev@myfamily.local` |
-| College Friend | Neha Kapoor | `neha` | `neha.dev@myfamily.local` |
-| College Friend | Sneha Iyer | `sneha` | `sneha.dev@myfamily.local` |
+| Persona | Full Name | Username | Email | Password |
+| --- | --- | --- | --- | --- |
+| Father (Owner) | Rajesh Sharma | `rajesh` | `rajesh.dev@myfamily.local` | `MyFam!EiObPGsf2o1LffqW` |
+| Mother (Admin) | Sunita Sharma | `sunita` | `sunita.dev@myfamily.local` | `MyFam!LRpM_1RVQG63MWjS` |
+| Son (Working Prof.) | Arjun Sharma | `arjun` | `arjun.dev@myfamily.local` | `MyFam!DycMogUJNKYuENja` |
+| Daughter | Priya Sharma | `priya` | `priya.dev@myfamily.local` | `MyFam!WrwCRM9sKrIH1Pv3` |
+| Uncle | Amit Sharma | `amit` | `amit.dev@myfamily.local` | `MyFam!SD4ENHFeNt85aCWr` |
+| Cousin (Student) | Ananya Sharma | `ananya` | `ananya.dev@myfamily.local` | `MyFam!TSN-oMPi7VbWjXce` |
+| College Friend | Rahul Verma | `rahul` | `rahul.dev@myfamily.local` | `MyFam!UNV08KFbGkcyH3Ru` |
+| College Friend | Karthik Reddy | `karthik` | `karthik.dev@myfamily.local` | `MyFam!OwLRih-kuyMCi6OB` |
+| College Friend | Neha Kapoor | `neha` | `neha.dev@myfamily.local` | `MyFam!NGYSTL1N8xtAu67w` |
+| College Friend | Sneha Iyer | `sneha` | `sneha.dev@myfamily.local` | `MyFam!25Oe1DTk9m-gppMr` |
 
-> **Passwords & Instant Alternative:** For security, demo account passwords are stored in the gitignored `test_accounts.json` and are **not committed to this public repository**. Judges receive the password sheet privately in the hackathon submission notes.
-> **Or create your own account in 15 seconds:** Open `/register` → pick a username, display name & password → choose your preferred language (e.g., **తెలుగు / Telugu**) → start immediately with **no email confirmation required**.
+> **Note:** All 10 pre-created demo accounts are isolated fictional accounts (not connected to any personal accounts) and currently have **Telugu (`te-IN`)** set as their preferred language so judges can immediately experience Telugu translations, Catch-Up AI summaries, and spoken playback. You can switch languages anytime in **Settings**, or create a fresh account in 15 seconds at `/register` with **no email confirmation required**. Please rotate these demo passwords after hackathon judging ends.
 
 ### Suggested 2-Minute Judge Walkthrough
 1. **Sign in** as `arjun.dev@myfamily.local` (or register a new account and choose **Telugu**). Watch the animated beating-heart ECG preload screen sync groups, unread counts, and the AI companion.
@@ -262,7 +261,7 @@ Run SQL migrations in order `001` through `018` in the Supabase SQL Editor (see 
 
 ## Privacy & Security
 
-- **Never commit secrets:** Do not commit `.env`, `.env.*`, `SARVAM_API_KEY`, `PROACTIVE_CRON_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, or `test_accounts.json` to Git.
+- **Never commit secrets:** Do not commit `.env`, `.env.*`, `SARVAM_API_KEY`, `PROACTIVE_CRON_SECRET`, or `SUPABASE_SERVICE_ROLE_KEY` to Git. Rotate the public hackathon demo account passwords once judging concludes.
 - **Backend-only AI & admin keys:** Never place `SUPABASE_SERVICE_ROLE_KEY` or `SARVAM_API_KEY` inside any `VITE_*` frontend variable.
 - **Strict data isolation:** All family, messaging, translation, TTS, Catch-Up, assistant, activity, game, poll, and story endpoints verify Supabase JWT authentication, family/conversation membership, and PostgreSQL Row Level Security (RLS). Cross-user attempts return `403 Forbidden`.
 - **No private data logging:** Private message text, transcripts, audio bytes, and API keys are never written to application logs.
